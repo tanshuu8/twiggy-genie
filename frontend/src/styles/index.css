@@ -1,0 +1,21 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #ff5a1f;
+  --color-background: #fafaf8;
+  --color-charcoal: #171717;
+  --color-accent: #ac3a10;
+  --color-muted: #57534e;
+  --color-border: #e7e3dc;
+  --font-sans: "Segoe UI", Arial, sans-serif;
+}
+
+@layer base {
+  body {
+    @apply bg-background text-charcoal antialiased;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-4 outline-accent;
+  }
+}

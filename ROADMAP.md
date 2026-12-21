@@ -1,0 +1,16 @@
+# Roadmap
+
+| Phase | Scope | Status |
+| --- | --- | --- |
+| 1 | Foundation and dataset engineering | Foundation and v1 release audit complete. Compose PostgreSQL, pgvector, Redis, Elasticsearch, and FastAPI readiness verified. Database and search proposals prepared for review. |
+| 2 | Authentication and profiles | Planned |
+| 3 | Commerce catalogue | Planned |
+| 4 | Cart, checkout and order lifecycle | Planned |
+| 5 | Guardrails | Planned |
+| 6 | MCP server | Planned |
+| 7 | Hybrid search and recommendations | Planned |
+| 8 | LangGraph agent | Planned |
+| 9 | React application | Planned |
+| 10 | Voice, Hinglish and live tracking | Planned |
+| 11 | Evaluations and adversarial testing | Planned |
+| 12 | Deployment and walkthrough preparation | Planned |

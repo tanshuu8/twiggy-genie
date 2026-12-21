@@ -1,0 +1,55 @@
+# Twiggy Genie architecture
+
+Twiggy Genie is a modular monolith. One backend owns HTTP entry points, infrastructure connections, business rules, and future MCP tools. Redis and Elasticsearch are optional for readiness. PostgreSQL is required for a ready API.
+
+```mermaid
+flowchart LR
+    Browser["React development screen"] -->|"GET /api/health"| API["FastAPI"]
+    Ops["Readiness caller"] -->|"GET /api/ready"| API
+    API --> Probes["Infrastructure probes"]
+    Probes --> PG["PostgreSQL + pgvector"]
+    Probes --> Redis["Redis (optional)"]
+    Probes --> Elastic["Elasticsearch (optional)"]
+
+    Text["Text and voice entry points (planned)"] -.-> Agent["LangGraph (planned)"]
+    Agent -.-> MCP["Streamable HTTP /mcp (planned)"]
+    External["External MCP clients (planned)"] -.-> MCP
+    MCP -.-> Services["Shared commerce services (planned)"]
+    API -.-> Services
+    Services -.-> PG
+```
+
+## Module responsibilities
+
+| Module | Responsibility |
+| --- | --- |
+| `api`, `schemas` | HTTP routing and typed request or response contracts. |
+| `core` | Settings, error envelopes, request correlation, and JSON application logging. |
+| `database`, `migrations` | Async engine and session lifecycle, ORM metadata and Alembic schema history. |
+| `infrastructure` | Independently check configured dependencies and report their availability. |
+| `models`, `repositories`, `services` | Planned persistence models, data access and transactional business operations. |
+| `mcp_server`, `agent`, `llm`, `guardrails` | Planned MCP transport, conversation state machine, provider adapter, and policy enforcement. |
+| `search`, `recommendations`, `voice`, `workers` | Planned retrieval, user-aware ranking, speech integration, and background tasks. |
+| `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
+
+## Request flow
+
+Uvicorn passes requests to FastAPI. The application accepts a UUID correlation ID or generates one, enforces CORS for configured browser origins, and routes the request. Liveness returns immediately. Readiness runs a PostgreSQL `SELECT 1`, Redis `PING`, and an Elasticsearch cluster-health request concurrently when configured. PostgreSQL failure yields 503. Redis and Elasticsearch failures are visible individually and allow degraded operation. The app logs a request ID, route template, and status. Responses and diagnostics omit infrastructure URLs, incoming tokens, and raw exception messages.
+
+Application lifespan owns the connection pools, initializes them without eagerly contacting optional services, and closes them during shutdown. Alembic uses the same PostgreSQL settings. Its current metadata is empty while the [dataset-backed schema proposal](docs/DATABASE_DESIGN.md) awaits review.
+
+## Planned MCP and conversation flow
+
+External clients and the LangGraph workflow will call the real Streamable HTTP MCP server at `/mcp` with per-user bearer tokens. Tool calls and HTTP routes will delegate to the same commerce services. Services will use authenticated user context, repository access scoped to that user, and one transaction for related writes.
+
+Text and speech will share a user-scoped conversation ID and PostgreSQL checkpoints. Speech-to-text will produce a user turn, and text-to-speech will render the assistant response. LangGraph will use structured outputs and provider-native tool calling through a provider-independent model interface. Gemini is the initial planned provider.
+
+## Planned guardrails and search
+
+Menus and restaurant descriptions will be treated as untrusted data. The official release includes eight reviewed descriptions with instruction-like content. Keep raw descriptions out of LLM context, search documents, embeddings, and MCP responses. Commerce services will resolve canonical IDs and prices, check authorization server-side, and enforce dietary or allergen constraints according to the available verified data. Order placement will require a valid confirmation bound to the authenticated user, cart version, quote, and address, expiring and consumed atomically with the order. See [security analysis](docs/SECURITY_ANALYSIS.md).
+
+Elasticsearch will provide lexical search. PostgreSQL and pgvector will support vector retrieval and authoritative commerce data. A shared retrieval layer will fuse results, apply deterministic eligibility and personalization, and handle optional search outages using available data. The v1 release contains catalogue ratings and no order history. Start with content-based recommendations and exact vector search at this catalogue size, then reevaluate with measured relevance and latency. See the [search design](docs/SEARCH_DESIGN.md) and [evaluation intent analysis](docs/INTENT_ANALYSIS.md).
+
+## Trade-offs
+
+A single Python application keeps deployment and transaction boundaries straightforward for one developer. PostgreSQL remains the source of truth. Redis and Elasticsearch add specialized capabilities and independent availability concerns. The health API reports those concerns explicitly. The starter browser application focuses on verifying the connection to FastAPI while the ordering workflows are developed.

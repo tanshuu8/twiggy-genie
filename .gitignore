@@ -1,0 +1,62 @@
+# Local environment and credentials
+.env
+.env.*
+!.env.example
+.envrc
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets/
+.npmrc
+.pypirc
+
+# Python environments and caches
+.venv*/
+venv*/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+*.egg-info/
+
+# Node and build artifacts
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+
+# Editor metadata and local logs
+.vscode/
+.idea/
+.vs/
+*.swp
+*.log
+.DS_Store
+Thumbs.db
+
+# Untracked dataset and evaluation inputs/outputs
+/data/raw/*
+!/data/raw/.gitkeep
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.7z
+*.rar
+/evals/results/*
+!/evals/results/.gitkeep
+
+# Temporary recordings and local runtime files
+*.wav
+*.webm
+*.mp3
+*.m4a
+*.ogg
+*.flac
+/.runtime/
+/tmp/

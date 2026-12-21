@@ -1,0 +1,25 @@
+# AI usage
+
+## Phase 1B
+
+Codex inspected the Windows workspace and toolchain, then wrote the FastAPI foundation, React development screen, Compose configuration, tests, GitHub Actions workflow, and project documentation. It used PowerShell, Git, uv, npm, Ruff, pytest, the Docker CLI, and a headless Chrome session. It consulted official Vite, Docker Compose, pgvector, Elastic, and uv documentation for compatibility and setup behavior.
+
+The workspace started empty. Codex initialized a local Git repository on `main`. It selected host port 55432 for the Compose PostgreSQL service because a native PostgreSQL process already used port 5432. The search service uses an optional Docker profile. The root `.env` example leaves credentials empty and the Python and JavaScript dependency sets are locked. The initial ESLint release was deprecated, so Codex verified plugin peer requirements before updating to ESLint 10 and rerunning the checks.
+
+## Verified locally
+
+- Backend Ruff linting and formatting and all 12 pytest tests passed. Tests cover liveness, configuration precedence, safe errors and request IDs, independently reported dependency failures, probe timeout, and degraded operation.
+- Frontend ESLint, strict TypeScript, and production build passed. A headless Chrome check at 390 pixels confirmed the landing screen fetched the real liveness endpoint, displayed backend connectivity, and fit the viewport without horizontal overflow.
+- Live requests returned HTTP 200 for `/api/health` and `/docs`, and HTTP 503 for `/api/ready` with unconfigured infrastructure. A separate disposable native PostgreSQL 17.11 cluster verified HTTP 200 degraded readiness with PostgreSQL available. The temporary cluster was shut down and removed. The existing database remained untouched.
+- The Python lockfile passed its consistency check. Alembic loaded the empty migration history and generated offline SQL.
+- Compose validated its default and search-profile configurations. Docker Hub confirmed Linux amd64 tags for the pinned pgvector, Redis, Python, and Node images.
+
+## Phase 1 dataset and infrastructure pass
+
+Codex inspected and copied the official ZIP from Windows Downloads, verified it against the original, read the organizer README, and built a standard-library inspector and tests. The release contains the expected 120 restaurants, 3,000 dishes, and 40 intent cases. Codex reviewed each intent, separated official labels from inferred behavior, documented catalogue and label discrepancies, and proposed database, search, and deterministic security controls without implementing catalogue migrations or authentication. It used PowerShell, Python, Ruff, pytest, npm, Git, Docker Compose, the organizer README, and official OWASP, Elasticsearch, and pgvector references.
+
+- The dataset extraction and report remain in ignored local paths. The organizer README provides competition-use guidance and leaves public redistribution permission unconfirmed.
+- Docker Desktop's Linux engine was started. The combined registry pull ended early, so the services were pulled separately. PostgreSQL 16.14 accepted a connection on the existing Compose host port 55432, pgvector 0.8.2 was enabled and answered a vector distance query, Redis PING returned PONG, and Elasticsearch 8.19.26 reported a green one-node cluster. The original PostgreSQL instance at port 5432 remained in place.
+- The existing backend image built and started in Compose. Live `GET /api/health` returned 200. `GET /api/ready` returned 200 degraded before Elasticsearch started and 200 ready after all three probes were available. PostgreSQL, Redis, Elasticsearch, and FastAPI were left running on loopback. Frontend checks ran locally with no frontend server started.
+- All 21 backend tests, Ruff's lint and formatting checks, frontend ESLint, TypeScript, and the Vite production build passed. Compose validated its default and search-profile configurations. A targeted local scan of 104 Git candidates found only reviewed test credentials. Local environment values, raw dataset files, dependencies, and generated outputs were absent from the candidates.
+- No paid model API requests or end-to-end intent evaluations were made. The 40-case document is an analysis of official labels, UI and tool decisions, and possible failure modes. A hosted GitHub Actions run and review of the design proposals remain future work.
