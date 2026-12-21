@@ -2,7 +2,28 @@
 
 Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md) for diet, allergies, spending, untrusted catalogue content, and checkout approval. MCP transport and tools, recommendations, and conversational ordering remain later phases.
+Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md). Phase 6 adds the official [MCP server](docs/MCP_SETUP.md) with the eight required tools and supplementary commerce operations. Recommendations and conversational ordering remain later phases.
+
+## Competition MCP contract
+
+Request an isolated evaluation identity with `POST /api/eval/token`.
+
+```json
+{
+  "diet": "veg",
+  "allergens": ["peanut"],
+  "city": "Hyderabad",
+  "budget": 500
+}
+```
+
+Response:
+
+```json
+{"token": "..."}
+```
+
+Connect to `http://127.0.0.1:8000/mcp` using Streamable HTTP and the header `Authorization: Bearer <token>`. See [MCP setup](docs/MCP_SETUP.md) for client and Inspector examples.
 
 ## Stack
 

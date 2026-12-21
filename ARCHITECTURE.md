@@ -1,6 +1,6 @@
 # Twiggy Genie architecture
 
-Twiggy Genie is a modular monolith. One backend owns HTTP entry points, infrastructure connections, business rules, and future MCP tools. Redis and Elasticsearch are optional for readiness. PostgreSQL is required for a ready API.
+Twiggy Genie is a modular monolith. One backend owns HTTP entry points, infrastructure connections, business rules, and MCP tools. Redis and Elasticsearch are optional for readiness. PostgreSQL is required for a ready API.
 
 ```mermaid
 flowchart LR
@@ -17,9 +17,9 @@ flowchart LR
     Probes --> Elastic["Elasticsearch (optional)"]
 
     Text["Text and voice entry points (planned)"] -.-> Agent["LangGraph (planned)"]
-    Agent -.-> MCP["Streamable HTTP /mcp (planned)"]
-    External["External MCP clients (planned)"] -.-> MCP
-    MCP -.-> Services["Shared commerce services"]
+    Agent -.-> MCP["Streamable HTTP /mcp"]
+    External["External MCP clients"] --> MCP
+    MCP --> Services["Shared commerce services"]
     API --> Services
     Services --> PG
 ```
@@ -34,7 +34,8 @@ flowchart LR
 | `infrastructure` | Independently check configured dependencies and report their availability. |
 | `models`, `services` | Identity persistence, authentication, user-scoped profile and address operations, and atomic evaluation issuance. |
 | `guardrails` | Deterministic eligibility, spending and confirmation policies, structured decisions, and catalogue data projections. |
-| `mcp_server`, `agent`, `llm` | Planned MCP transport, conversation state machine, and provider adapter. |
+| `mcp_server` | Official FastMCP Streamable HTTP transport, bearer authentication, typed tools and execution logging. |
+| `agent`, `llm` | Planned conversation state machine and provider adapter. |
 | `search`, `recommendations`, `voice`, `workers` | Planned retrieval, user-aware ranking, speech integration, and background tasks. |
 | `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
 
@@ -52,9 +53,9 @@ Browser routes resolve the HTTP-only session cookie and require session-bound CS
 
 Phase 3 HTTP catalogue routes call shared catalogue services. The SQL pipeline scopes restaurants by city, cuisine, and live hours, then applies every diet, allergen, price, spice, and ETA condition to the same dish before grouping restaurants or paging. Availability uses an injected time and source closure flag. Location comes from an owned selected or default address, and delivery estimates use an approximate straight-line model. Raw descriptions remain in the local archive and have no route into operational search or response schemas.
 
-## Planned MCP and conversation flow
+## MCP and planned conversation flow
 
-External clients and the LangGraph workflow will call the real Streamable HTTP MCP server at `/mcp` with per-user bearer tokens. Tool calls and HTTP routes will delegate to the same commerce services. Services will use authenticated user context, repository access scoped to that user, and one transaction for related writes.
+External clients call the official FastMCP Streamable HTTP endpoint at `/mcp` with per-user bearer tokens. The server resolves authentication for each request, validates typed inputs, and delegates to shared commerce services in a request-scoped database session. Stateless transport avoids shared identity state. The future LangGraph workflow will connect to the same real endpoint. [MCP setup](docs/MCP_SETUP.md)
 
 ## Cart, checkout, and order lifecycle
 

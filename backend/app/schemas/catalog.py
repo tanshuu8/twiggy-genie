@@ -113,6 +113,8 @@ class RestaurantResult(BaseModel):
     availability: Availability
     eligible_dish_count: int
     min_eligible_price: Decimal | None
+    max_eligible_price: Decimal | None = None
+    distance_km: float | None = None
     matching_dish: DishResult | None
 
 

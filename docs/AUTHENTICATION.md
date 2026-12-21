@@ -1,6 +1,6 @@
 # Authentication and identity
 
-Phase 2 adds browser sign-in, profile settings, delivery addresses, MCP credential management, and evaluation identities. The Streamable HTTP `/mcp` endpoint and commerce tools remain scheduled for Phase 6 and later commerce work.
+Phase 2 adds browser sign-in, profile settings, delivery addresses, MCP credential management, and evaluation identities. Phase 6 uses those credentials on the Streamable HTTP `/mcp` endpoint. [MCP setup](MCP_SETUP.md)
 
 ## Data model
 

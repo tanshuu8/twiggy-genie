@@ -36,6 +36,20 @@ class Settings(BaseSettings):
     auth_login_email_rate_limit: int = Field(default=10, ge=1, le=10000)
     auth_eval_rate_limit: int = Field(default=120, ge=1, le=10000)
     mcp_token_ttl_seconds: int = Field(default=2592000, ge=1, le=7776000)
+    mcp_allowed_hosts: list[str] = [
+        "localhost",
+        "localhost:*",
+        "127.0.0.1",
+        "127.0.0.1:*",
+        "[::1]",
+        "[::1]:*",
+    ]
+    mcp_allowed_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:6274",
+        "http://127.0.0.1:6274",
+    ]
     eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
     delivery_speed_kmph: float = Field(default=20.0, gt=0, le=100, allow_inf_nan=False)
     order_confirmation_ttl_seconds: int = Field(default=300, ge=1, le=3600)
@@ -77,7 +91,7 @@ class Settings(BaseSettings):
     def blank_means_unconfigured(cls, value: object) -> object:
         return None if value == "" else value
 
-    @field_validator("cors_origins")
+    @field_validator("cors_origins", "mcp_allowed_origins")
     @classmethod
     def validate_origins(cls, origins: list[str]) -> list[str]:
         for origin in origins:
@@ -92,6 +106,19 @@ class Settings(BaseSettings):
                 raise ValueError("CORS origins must be explicit HTTP(S) origins without paths")
             _ = parsed.port
         return origins
+
+    @field_validator("mcp_allowed_hosts")
+    @classmethod
+    def validate_mcp_hosts(cls, hosts: list[str]) -> list[str]:
+        if not hosts or any(
+            not host
+            or any(char in host for char in "/@?#\t\r\n ")
+            or "*" in host.removesuffix(":*")
+            or not host.removesuffix(":*")
+            for host in hosts
+        ):
+            raise ValueError("MCP hosts must be explicit hosts with optional ports")
+        return hosts
 
     @field_validator("redis_url", "elasticsearch_url")
     @classmethod

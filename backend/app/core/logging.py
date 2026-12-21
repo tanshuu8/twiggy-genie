@@ -30,6 +30,8 @@ class JsonFormatter(logging.Formatter):
             "policy_category",
             "decision",
             "error_code",
+            "tool_name",
+            "duration_ms",
         ):
             if hasattr(record, name):
                 fields[name] = getattr(record, name)
@@ -46,6 +48,7 @@ def configure_logging(level: str) -> None:
             "loggers": {
                 "twiggy": {"handlers": ["stderr"], "level": level, "propagate": False},
                 "httpx": {"level": "WARNING"},
+                "mcp": {"level": "WARNING"},
             },
         }
     )

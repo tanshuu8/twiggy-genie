@@ -231,6 +231,8 @@ def dish_result(row: RowMapping, allergens: dict[str, list[str]]) -> DishResult:
 
 def restaurant_result(row: RowMapping, allergens: dict[str, list[str]]) -> RestaurantResult:
     minimum = row["min_price_paise"]
+    maximum = row["max_price_paise"]
+    distance = row["distance_km"]
     return RestaurantResult(
         id=row["id"],
         name=display_text(row["name"]),
@@ -243,6 +245,8 @@ def restaurant_result(row: RowMapping, allergens: dict[str, list[str]]) -> Resta
         availability=availability(row),
         eligible_dish_count=row["eligible_count"] or 0,
         min_eligible_price=Decimal(minimum).scaleb(-2) if minimum is not None else None,
+        max_eligible_price=Decimal(maximum).scaleb(-2) if maximum is not None else None,
+        distance_km=round(distance, 3) if distance is not None else None,
         matching_dish=dish_result(row, allergens) if row["dish_id"] else None,
     )
 
@@ -279,6 +283,9 @@ def restaurant_rows(
         func.min(matched.c.price_paise)
         .over(partition_by=matched.c.restaurant_id)
         .label("min_price_paise"),
+        func.max(matched.c.price_paise)
+        .over(partition_by=matched.c.restaurant_id)
+        .label("max_price_paise"),
         func.row_number()
         .over(partition_by=matched.c.restaurant_id, order_by=order)
         .label("sample_rank"),

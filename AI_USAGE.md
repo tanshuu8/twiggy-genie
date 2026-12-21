@@ -59,3 +59,13 @@ Codex verified the Phase 4 cart, checkout, confirmation, order history, cancella
 - The full backend suite passed all 171 tests. Ruff lint and formatting checks passed.
 - Tests exercised inclusive and strict paise limits, failed edits leaving cart state unchanged, stale quotes after reverted price or opening-state changes, owner-lock races, and warning or approval replay prevention.
 - Migration `20261221_guardrails` passed an isolated upgrade, downgrade, re-upgrade, and two Alembic consistency checks. A Phase 4 fixture record remained present through the round trip. The development database was outside this migration run.
+
+## Phase 6 MCP server
+
+Codex implemented authenticated Streamable HTTP on the official maintained Python SDK 1.30.0 with FastMCP, typed input and output schemas for 16 tools, shared commerce services, and correlated execution logs. It consulted the official SDK and Inspector documentation. It used uv, Docker Compose, Alembic, pytest, the official Python MCP client, and the official Inspector CLI.
+
+- The Phase 5 migration ran on development PostgreSQL port 55432. Existing user, restaurant, dish, cart and order counts matched before and after. Backend readiness passed after rebuilding the backend.
+- Fifteen focused actual HTTP MCP tests passed, covering authentication, schemas, isolation, staged confirmation, budget and food policies, cancellation, and the eight official injected descriptions.
+- The official Python client negotiated protocol 2025-11-25, selected dish D0827 from R034 at ₹184 with a 30-minute ETA, placed one simulated order, rejected invalid confirmation and replay, tracked it and cancelled it.
+- Inspector CLI 2.20.0 executed tools/list and view_cart successfully with bearer authentication. All 16 tools advertised both schemas. Its temporary credential configuration was removed.
+- The complete backend suite passed all 186 tests. Ruff lint, formatting, Alembic consistency, Compose configuration and the uv lockfile checks passed.

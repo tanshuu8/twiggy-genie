@@ -21,11 +21,13 @@ class CommerceError(HTTPException):
         *,
         required_action: str | None = None,
         details: Mapping[str, int | str | None] | None = None,
+        policy_category: str | None = None,
     ) -> None:
         super().__init__(status, detail=message)
         self.code = code
         self.required_action = required_action
         self.details = details
+        self.policy_category = policy_category
 
 
 def error_response(

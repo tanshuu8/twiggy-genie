@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from fastapi import FastAPI
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
@@ -69,7 +70,7 @@ def dish(key: str, restaurant: str = "R961", **overrides: object) -> dict:
 
 
 @pytest_asyncio.fixture
-async def commerce(identity_db: AsyncEngine) -> AsyncIterator[tuple[httpx.AsyncClient, Timeline]]:
+async def commerce_app(identity_db: AsyncEngine) -> AsyncIterator[tuple[FastAPI, Timeline]]:
     maker = async_sessionmaker(identity_db, expire_on_commit=False)
     async with maker() as db:
         await seed(
@@ -105,11 +106,20 @@ async def commerce(identity_db: AsyncEngine) -> AsyncIterator[tuple[httpx.AsyncC
     timeline = Timeline()
     app.dependency_overrides[commerce_clock] = lambda: timeline.now
     app.dependency_overrides[utc_now] = timeline.now
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api,
-    ):
+    app.state.mcp_clock = timeline.now
+    async with app.router.lifespan_context(app):
         app.state.session_factory = maker
+        yield app, timeline
+
+
+@pytest_asyncio.fixture
+async def commerce(
+    commerce_app: tuple[FastAPI, Timeline],
+) -> AsyncIterator[tuple[httpx.AsyncClient, Timeline]]:
+    app, timeline = commerce_app
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as api:
         yield api, timeline
 
 

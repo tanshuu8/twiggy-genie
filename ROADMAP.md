@@ -7,7 +7,7 @@
 | 3 | Commerce catalogue | Official ingestion, restaurant discovery, menus, profile eligibility, opening hours, and distance-based ETA implemented. |
 | 4 | Cart, checkout and order lifecycle | Versioned carts, transactional confirmation and checkout, private history, cancellation, and persistent simulator implemented. |
 | 5 | Guardrails | Shared deterministic policy, scoped spending limits, staged high-value approval, catalogue content containment, and adversarial regression tests implemented. |
-| 6 | MCP server | Planned |
+| 6 | MCP server | Official FastMCP Streamable HTTP server, authenticated typed tools, and actual client integration tests implemented. |
 | 7 | Hybrid search and recommendations | Planned |
 | 8 | LangGraph agent | Planned |
 | 9 | React application | Planned |

@@ -35,4 +35,5 @@ class PolicyDecision:
                 self.safe_message,
                 required_action=self.required_action,
                 details=dict(self.details),
+                policy_category=self.category,
             )
