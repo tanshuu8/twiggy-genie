@@ -32,3 +32,12 @@ Codex added PostgreSQL identity tables and an Alembic revision, authentication a
 - All 60 backend tests passed locally, including real PostgreSQL concurrency and isolation tests. Ruff, frontend ESLint, TypeScript, the production build, and both Compose profiles passed. CI's isolated database configuration was checked locally.
 - With the Phase 2 backend on port 8001, liveness and readiness returned HTTP 200. The Chrome smoke test caught a signup redirect race, which was corrected. The verified run saved a profile and address, restored a session after refresh at a mobile viewport, displayed a one-time bearer token and revoked it, signed out, and confirmed a second account received 404 on the first user's resources. Identical evaluation requests produced distinct persisted bearer identities.
 - No paid APIs were called. Real MCP transport, catalogue models, automatic cleanup, and hosted Phase 2 CI execution remain outside this local implementation pass.
+
+## Phase 3 catalogue
+
+Codex used the audited v1 archive and its README to implement the catalogue schema, transactional seed command, shared deterministic search and eligibility services, and five REST endpoints. It used Python, uv, Alembic, PostgreSQL, pytest, Ruff, Docker, and the live local HTTP API. The importer retains source IDs and structured metadata. Raw descriptions stay in the ignored release.
+
+- Revision `20261221_catalog` passed upgrade and Alembic consistency checks on isolated PostgreSQL before it was applied to the persistent development database. Identity table counts matched immediately before and after the migration and imports.
+- On both databases, the first import inserted 120 restaurants and 3,000 dishes. The second reported all rows unchanged. The persistent catalogue has 20 restaurants and 500 dishes in each city.
+- All 77 backend tests passed, including 17 focused catalogue cases. Ruff lint and formatting passed. Live requests covered the requested seven examples, including a 22-minute Hyderabad estimate with a local evaluation identity and zero Pune results for Paneer Biryani.
+- The backend was rebuilt on port 8000. The existing frontend build and source were left in place. Search indexing, embeddings, MCP transport, and checkout remain later phases.

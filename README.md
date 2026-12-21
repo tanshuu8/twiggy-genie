@@ -2,7 +2,7 @@
 
 Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-The official v1 competition dataset is available. The local release audit verified 120 restaurants, 3,000 dishes, and 40 evaluation intents. Catalogue models, orders, MCP transport and tools, recommendations, and conversational ordering are scheduled for later phases.
+Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Orders, MCP transport and tools, recommendations, and conversational ordering remain later phases.
 
 ## Stack
 
@@ -68,6 +68,15 @@ uv run --directory backend --no-sync python scripts/inspect_dataset.py --extract
 
 The script extracts the README and five data files under `data/raw/extracted/`, prints an aggregate JSON report, and checks expected counts, keys, references, and CSV parity. The archive-backed pytest test runs when the local ZIP exists. Other dataset tests run without the release.
 
+After migrating your intended local database, import the verified release.
+
+```powershell
+uv run --directory backend --no-sync alembic upgrade head
+uv run --directory backend --no-sync python -m scripts.seed_catalog
+```
+
+The import validates the local ZIP against both formats, preserves public IDs, and reports inserts, updates, unchanged rows, and rejection. Repeated imports of identical input leave rows unchanged. Discovery accepts an anonymous request, a browser session, or an evaluation or MCP bearer credential. See [catalogue API parameters and ETA assumptions](docs/API.md#phase-3-catalogue).
+
 See the [field and distribution analysis](docs/DATASET_ANALYSIS.md), [data quality review](docs/DATA_QUALITY.md), [40 intent reviews](docs/INTENT_ANALYSIS.md), [security findings](docs/SECURITY_ANALYSIS.md), [database proposal](docs/DATABASE_DESIGN.md), and [search proposal](docs/SEARCH_DESIGN.md).
 
 ## Development checks
@@ -99,6 +108,7 @@ Use the root `.env` for development. Process environment variables take preceden
 | `AUTH_SESSION_TTL_SECONDS` | Browser session lifetime. Defaults to 12 hours. |
 | `AUTH_RATE_WINDOW_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT`, `AUTH_LOGIN_RATE_LIMIT`, `AUTH_LOGIN_EMAIL_RATE_LIMIT`, `AUTH_EVAL_RATE_LIMIT` | Authentication and evaluation request limits. |
 | `MCP_TOKEN_TTL_SECONDS`, `EVAL_TOKEN_TTL_SECONDS` | Credential lifetimes. Defaults are 30 days and 24 hours. |
+| `DELIVERY_SPEED_KMPH` | Configurable straight-line ETA speed, 20 km/h by default. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL location for the native app. Compose also uses the port for its host binding. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection settings. Blank password disables the native PostgreSQL integration. |
 | `REDIS_URL`, `ELASTICSEARCH_URL` | Optional dependency URLs. Blank leaves the integration unconfigured in native runs. |

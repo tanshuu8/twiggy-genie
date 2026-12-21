@@ -7,6 +7,7 @@ from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 from app.core.logging import logger
+from app.schemas.catalog import CatalogQuery
 
 
 def error_response(
@@ -40,7 +41,20 @@ async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
 
 
 async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-    return error_response(request, 422, "validation_error", "Request validation failed")
+    message = "Request validation failed"
+    if "catalogue" in getattr(request.scope.get("route"), "tags", ()):
+        parameters = CatalogQuery.model_fields.keys() | {"dish_id", "restaurant_id"}
+        errors = exc.errors()
+        fields = sorted(
+            {str(part) for error in errors for part in error["loc"] if part in parameters}
+        )
+        if fields:
+            message = "Invalid catalogue parameters: " + ", ".join(fields)
+        elif any(error["type"] == "extra_forbidden" for error in errors):
+            message = "Unsupported catalogue query parameter"
+        elif any(error["type"] == "value_error" for error in errors):
+            message = "Catalogue minimum values must not exceed maximum values"
+    return error_response(request, 422, "validation_error", message)
 
 
 async def unexpected_error(request: Request, exc: Exception) -> JSONResponse:

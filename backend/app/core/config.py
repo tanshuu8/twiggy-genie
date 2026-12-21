@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     auth_eval_rate_limit: int = Field(default=120, ge=1, le=10000)
     mcp_token_ttl_seconds: int = Field(default=2592000, ge=1, le=7776000)
     eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
+    delivery_speed_kmph: float = Field(default=20.0, gt=0, le=100, allow_inf_nan=False)
 
     @property
     def secure_auth_cookie(self) -> bool:

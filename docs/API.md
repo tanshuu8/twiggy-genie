@@ -1,4 +1,4 @@
-# Phase 2 API
+# Twiggy Genie API
 
 The local API publishes OpenAPI at `/docs`. Error responses use an `error` object with `code`, `message`, and `request_id`. Identity responses have `Cache-Control: no-store`.
 
@@ -80,3 +80,32 @@ Listing returns just metadata. The reusable bearer dependency reads `Authorizati
 ```
 
 Each request receives its own persisted identity. All four diets and an empty allergen array are supported. An optional `address` uses the creation fields above and must match the profile city. With no supplied coordinates, the default delivery location is an approximate city reference derived from the official dataset. See [authentication and identity](AUTHENTICATION.md) for expiry, rate limits, and cleanup.
+
+## Phase 3 catalogue
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/restaurants` | Restaurants with at least one matching dish. Each includes the matching count, minimum eligible unit price, and one matching dish. |
+| `GET /api/restaurants/{restaurant_id}` | Restaurant and current availability. The eligible count can be zero. |
+| `GET /api/restaurants/{restaurant_id}/menu` | Page of the restaurant's matching dishes. An unknown restaurant returns 404. |
+| `GET /api/dishes` | Page of matching dishes across restaurants. |
+| `GET /api/dishes/{dish_id}` | Dish details. Unknown or profile-ineligible dishes return 404. |
+
+Requests may be anonymous. A browser session cookie or a valid `Authorization: Bearer …` credential applies that user's restrictions. An explicitly presented invalid credential returns 401. A bearer header takes precedence if a cookie is also present. The selected or default address supplies the discovery city when available, then the profile city. An explicit city selects a different market. Profile diet and requested diet are intersected. Exclusions are combined. The lower of the profile budget and requested maximum caps the unit price. Details and menus can be opened by ID without the implicit discovery city, while retaining dietary, allergy, and budget restrictions.
+
+| Query parameter | Meaning |
+| --- | --- |
+| `q`, `city`, `cuisine` | Case-insensitive text containment in names, canonical city or alias, and canonical cuisine. |
+| `diet`, `veg`, `jain_friendly` | Diet accepts `veg`, `jain`, `eggetarian`, or `nonveg`. `veg=true` selects vegetarian, while `veg=false` selects egg and nonvegetarian records. Jain requires vegetarian and the explicit flag. |
+| `exclude_allergens` | Repeated or comma-separated names, normalized with the profile rules. Missing declaration metadata or an exclusion outside the catalogue vocabulary produces no eligible match for that dish. An empty declared list makes no ingredient or cross-contact assurance. |
+| `min_price`, `max_price` | Inclusive rupee limits with up to two decimal places. Responses include a decimal string in rupees and integer paise on dishes. |
+| `min_rating`, `min_spice`, `max_spice` | Inclusive cutoffs. Rating uses restaurant ratings for restaurant discovery and dish ratings for menus and dish discovery. Spice accepts observed levels 0–5. |
+| `open_now` | True selects currently open venues. False selects non-orderable venues, including unknown hours. Omission returns either. |
+| `address_id`, `max_eta_minutes` | Select an address owned by the authenticated caller or use the default. Maximum ETA is inclusive and requires an open restaurant and a known estimate. Details accept `address_id` only. |
+| `sort_by`, `page`, `page_size` | Sorts are `rating_desc` (default), `price_asc`, `price_desc`, `eta_asc`, `distance_asc`, and `name_asc`. ID breaks ties. Page starts at 1 and size defaults to 20, with a maximum of 100. Results include `items`, `page`, `page_size`, `total`, and `total_pages`. |
+
+For example, use `/api/dishes?diet=veg&max_price=299.99&sort_by=price_asc` to browse vegetarian dishes under ₹300. Restaurant price sorting uses the minimum matching price. The preview is the cheapest matching dish unless sorting by ETA, which selects the fastest matching dish. All conditions are applied before pagination.
+
+**Availability** uses a daily window in `Asia/Kolkata` with inclusive opening and exclusive closing. Overnight windows continue after midnight. A false release flag always closes the restaurant. Missing or malformed times produce `unknown`. The orderable flag describes catalogue opening status.
+
+**ETA** uses unrounded Haversine distance from the restaurant to a usable same-city address, then rounds up `distance_km / delivery_speed_kmph × 60` for travel and adds the matching dish's preparation time. The default speed is 20 km/h because the release supplies no routing speed. Response fields are `distance_km`, `preparation_minutes`, `travel_minutes`, and `eta_minutes`. Distance is displayed to three decimals. Closed venues and unavailable locations have no ETA. The estimate does not establish road routing, stock, or a delivery guarantee.

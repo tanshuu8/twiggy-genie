@@ -29,6 +29,12 @@ async def list_addresses(db: AsyncSession, context: UserContext) -> list[Address
     )
 
 
+async def default_address(db: AsyncSession, context: UserContext) -> Address | None:
+    return await db.scalar(
+        select(Address).where(Address.user_id == context.user_id, Address.is_default)
+    )
+
+
 async def clear_default(db: AsyncSession, user_id: UUID) -> None:
     await db.execute(
         update(Address)

@@ -10,6 +10,8 @@ flowchart LR
     Browser -->|"Identity and profile routes"| API
     API --> Identity["Browser sessions and bearer identity"]
     Identity --> PG
+    API --> Catalogue["Shared catalogue and eligibility services"]
+    Catalogue --> PG
     Probes --> PG["PostgreSQL + pgvector"]
     Probes --> Redis["Redis (optional)"]
     Probes --> Elastic["Elasticsearch (optional)"]
@@ -44,6 +46,10 @@ Application lifespan owns the connection pools, initializes them without eagerly
 ## Identity boundaries
 
 Browser routes resolve the HTTP-only session cookie and require session-bound CSRF on mutations. MCP credentials and public evaluation issuance use expiring opaque bearer credentials with stored digests. Each authenticated request constructs its own user context. Services use that context to scope reads and writes. An evaluation identity is a fresh user with its own profile, restrictions, and delivery location, so later commerce services can apply the same rules to both account types. See [authentication and identity](docs/AUTHENTICATION.md) for the schema diagram and lifecycle.
+
+## Catalogue query flow
+
+Phase 3 HTTP catalogue routes call shared catalogue services. The SQL pipeline scopes restaurants by city, cuisine, and live hours, then applies every diet, allergen, price, spice, and ETA condition to the same dish before grouping restaurants or paging. Availability uses an injected time and source closure flag. Location comes from an owned selected or default address, and delivery estimates use an approximate straight-line model. Raw descriptions remain in the local archive and have no route into operational search or response schemas.
 
 ## Planned MCP and conversation flow
 

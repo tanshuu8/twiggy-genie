@@ -1,0 +1,352 @@
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import Float, Integer, case, cast, false, func, null, or_, select
+from sqlalchemy.engine import RowMapping
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import Select
+from sqlalchemy.sql.selectable import CTE
+from starlette.exceptions import HTTPException
+
+from app.core.identity import CATALOGUE_ALLERGENS, Diet, UserContext
+from app.models.catalog import Dish, DishAllergen, Restaurant
+from app.models.identity import Allergen
+from app.schemas.catalog import (
+    Availability,
+    CatalogQuery,
+    DishResult,
+    Page,
+    RestaurantResult,
+)
+from app.services.addresses import default_address, read_address
+from app.services.catalog_rules import (
+    availability_status,
+    diet_eligibility,
+    haversine_km,
+    travel_minutes,
+)
+from app.services.profiles import read_profile, to_paise
+
+
+@dataclass(frozen=True, slots=True)
+class Location:
+    city: str
+    latitude: float
+    longitude: float
+
+
+@dataclass(frozen=True, slots=True)
+class CatalogContext:
+    now: datetime
+    speed_kmph: float
+    city: str | None = None
+    diet: Diet | None = None
+    allergens: tuple[str, ...] = ()
+    budget: Decimal | None = None
+    location: Location | None = None
+
+
+async def catalog_context(
+    db: AsyncSession, user: UserContext | None, address_id: UUID | None, now: datetime, speed: float
+) -> CatalogContext:
+    if user is None:
+        if address_id is not None:
+            raise HTTPException(401)
+        return CatalogContext(now, speed)
+    profile = await read_profile(db, user)
+    if address_id is not None:
+        address = await read_address(db, user, address_id)
+    else:
+        address = await default_address(db, user)
+    location = None
+    if address and address.latitude is not None and address.longitude is not None:
+        location = Location(address.city, address.latitude, address.longitude)
+    return CatalogContext(
+        now,
+        speed,
+        address.city if address else profile.city,
+        profile.diet,
+        tuple(profile.allergens),
+        profile.budget,
+        location,
+    )
+
+
+def restaurants_scope(
+    params: CatalogQuery, context: CatalogContext, restaurant_id: str | None, *, default_city: bool
+) -> CTE:
+    status = availability_status(context.now)
+    distance = cast(null(), Float)
+    if location := context.location:
+        distance = case(
+            (
+                Restaurant.city == location.city,
+                haversine_km(
+                    Restaurant.latitude, Restaurant.longitude, location.latitude, location.longitude
+                ),
+            ),
+            else_=distance,
+        )
+    statement = select(Restaurant, status.label("availability"), distance.label("distance_km"))
+    city = params.city or (context.city if default_city else None)
+    if city:
+        statement = statement.where(Restaurant.city == city)
+    if params.cuisine:
+        statement = statement.where(Restaurant.cuisine == params.cuisine)
+    if restaurant_id is not None:
+        statement = statement.where(Restaurant.id == restaurant_id)
+    if params.open_now is not None:
+        statement = statement.where((status == "open") == params.open_now)
+    return statement.cte("restaurant_scope")
+
+
+def matching_dishes(
+    scope: CTE,
+    params: CatalogQuery,
+    context: CatalogContext,
+    *,
+    by_restaurant: bool,
+    dish_id: str | None = None,
+) -> CTE:
+    travel = travel_minutes(scope.c.distance_km, context.speed_kmph)
+    eta = case(
+        (scope.c.availability == "open", travel + Dish.prep_minutes), else_=cast(null(), Integer)
+    )
+    query = (
+        select(
+            Dish.id.label("dish_id"),
+            Dish.restaurant_id,
+            Dish.name.label("dish_name"),
+            Dish.veg_type,
+            Dish.jain_friendly,
+            Dish.spice_level,
+            Dish.price_paise,
+            Dish.rating.label("dish_rating"),
+            Dish.prep_minutes,
+            Dish.allergen_metadata_known,
+            travel.label("travel_minutes"),
+            eta.label("eta_minutes"),
+        )
+        .join(scope, scope.c.id == Dish.restaurant_id)
+        .where(diet_eligibility(context.diet), diet_eligibility(params.diet))
+    )
+    if dish_id is not None:
+        query = query.where(Dish.id == dish_id)
+    if params.q:
+        query = query.where(
+            or_(
+                Dish.name.icontains(params.q, autoescape=True),
+                scope.c.name.icontains(params.q, autoescape=True),
+            )
+        )
+    if params.veg is not None:
+        query = query.where((Dish.veg_type == "veg") == params.veg)
+    if params.jain_friendly is not None:
+        query = query.where(Dish.jain_friendly == params.jain_friendly)
+    if params.min_price is not None:
+        query = query.where(Dish.price_paise >= to_paise(params.min_price))
+    limits = [to_paise(price) for price in (context.budget, params.max_price) if price is not None]
+    if limits:
+        query = query.where(Dish.price_paise <= min(limits))
+    if params.min_rating is not None:
+        rating = scope.c.rating if by_restaurant else Dish.rating
+        query = query.where(rating >= params.min_rating)
+    if params.min_spice is not None:
+        query = query.where(Dish.spice_level >= params.min_spice)
+    if params.max_spice is not None:
+        query = query.where(Dish.spice_level <= params.max_spice)
+    if params.max_eta_minutes is not None:
+        query = query.where(eta <= params.max_eta_minutes)
+
+    exclusions = set(context.allergens) | set(params.exclude_allergens)
+    if exclusions - set(CATALOGUE_ALLERGENS):
+        return query.where(false()).cte("matching_dishes")
+    if exclusions:
+        conflict = (
+            select(DishAllergen.dish_id)
+            .join(Allergen)
+            .where(DishAllergen.dish_id == Dish.id, Allergen.name.in_(sorted(exclusions)))
+            .exists()
+        )
+        query = query.where(Dish.allergen_metadata_known, ~conflict)
+    return query.cte("matching_dishes")
+
+
+def availability(row: RowMapping) -> Availability:
+    return Availability(
+        status=row["availability"],
+        is_orderable=row["availability"] == "open",
+        opens_at=row["opens_at"],
+        closes_at=row["closes_at"],
+    )
+
+
+async def declared_allergens(db: AsyncSession, rows: list[RowMapping]) -> dict[str, list[str]]:
+    result = {
+        row["dish_id"]: [] for row in rows if row["dish_id"] and row["allergen_metadata_known"]
+    }
+    if result:
+        for dish_id, name in await db.execute(
+            select(DishAllergen.dish_id, Allergen.name)
+            .join(Allergen)
+            .where(DishAllergen.dish_id.in_(list(result)))
+            .order_by(Allergen.name)
+        ):
+            result[dish_id].append(name)
+    return result
+
+
+def dish_result(row: RowMapping, allergens: dict[str, list[str]]) -> DishResult:
+    distance = row["distance_km"]
+    return DishResult(
+        id=row["dish_id"],
+        restaurant_id=row["restaurant_id"],
+        name=row["dish_name"],
+        veg_type=row["veg_type"],
+        jain_friendly=row["jain_friendly"],
+        spice_level=row["spice_level"],
+        price_paise=row["price_paise"],
+        price=Decimal(row["price_paise"]).scaleb(-2),
+        rating=row["dish_rating"],
+        declared_allergens=allergens.get(row["dish_id"]),
+        preparation_minutes=row["prep_minutes"],
+        distance_km=round(distance, 3) if distance is not None else None,
+        travel_minutes=row["travel_minutes"],
+        eta_minutes=row["eta_minutes"],
+        availability=availability(row),
+    )
+
+
+def restaurant_result(row: RowMapping, allergens: dict[str, list[str]]) -> RestaurantResult:
+    minimum = row["min_price_paise"]
+    return RestaurantResult(
+        id=row["id"],
+        name=row["name"],
+        city=row["city"],
+        cuisine=row["cuisine"],
+        rating=row["rating"],
+        price_band=row["price_band"],
+        latitude=row["latitude"],
+        longitude=row["longitude"],
+        availability=availability(row),
+        eligible_dish_count=row["eligible_count"] or 0,
+        min_eligible_price=Decimal(minimum).scaleb(-2) if minimum is not None else None,
+        matching_dish=dish_result(row, allergens) if row["dish_id"] else None,
+    )
+
+
+async def rows_for_page(
+    db: AsyncSession, query: Select, params: CatalogQuery, order: tuple
+) -> tuple[list[RowMapping], int]:
+    total = await db.scalar(select(func.count()).select_from(query.subquery()))
+    statement = (
+        query.order_by(*order).offset((params.page - 1) * params.page_size).limit(params.page_size)
+    )
+    return list((await db.execute(statement)).mappings()), total or 0
+
+
+def page[T](items: list[T], params: CatalogQuery, total: int) -> Page[T]:
+    return Page(
+        items=items,
+        page=params.page,
+        page_size=params.page_size,
+        total=total,
+        total_pages=(total + params.page_size - 1) // params.page_size,
+    )
+
+
+def restaurant_rows(
+    scope: CTE, matched: CTE, *, eta_first: bool = False, detail: bool = False
+) -> tuple[Select, CTE]:
+    order = [matched.c.price_paise, matched.c.dish_id]
+    if eta_first:
+        order.insert(0, matched.c.eta_minutes.asc().nulls_last())
+    ranked = select(
+        matched,
+        func.count().over(partition_by=matched.c.restaurant_id).label("eligible_count"),
+        func.min(matched.c.price_paise)
+        .over(partition_by=matched.c.restaurant_id)
+        .label("min_price_paise"),
+        func.row_number()
+        .over(partition_by=matched.c.restaurant_id, order_by=order)
+        .label("sample_rank"),
+    ).cte("ranked_dishes")
+    query = select(scope, ranked).join(
+        ranked, (ranked.c.restaurant_id == scope.c.id) & (ranked.c.sample_rank == 1), isouter=detail
+    )
+    return query, ranked
+
+
+async def list_restaurants(
+    db: AsyncSession, params: CatalogQuery, context: CatalogContext
+) -> Page[RestaurantResult]:
+    scope = restaurants_scope(params, context, None, default_city=True)
+    matched = matching_dishes(scope, params, context, by_restaurant=True)
+    query, ranked = restaurant_rows(scope, matched, eta_first=params.sort_by == "eta_asc")
+    sorting = {
+        "rating_desc": scope.c.rating.desc(),
+        "price_asc": ranked.c.min_price_paise.asc(),
+        "price_desc": ranked.c.min_price_paise.desc(),
+        "eta_asc": ranked.c.eta_minutes.asc().nulls_last(),
+        "distance_asc": scope.c.distance_km.asc().nulls_last(),
+        "name_asc": scope.c.name.asc(),
+    }
+    rows, total = await rows_for_page(db, query, params, (sorting[params.sort_by], scope.c.id))
+    allergens = await declared_allergens(db, rows)
+    return page([restaurant_result(row, allergens) for row in rows], params, total)
+
+
+async def get_restaurant(
+    db: AsyncSession, restaurant_id: str, context: CatalogContext
+) -> RestaurantResult:
+    params = CatalogQuery()
+    scope = restaurants_scope(params, context, restaurant_id, default_city=False)
+    query, _ = restaurant_rows(
+        scope, matching_dishes(scope, params, context, by_restaurant=True), detail=True
+    )
+    row = (await db.execute(query)).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404)
+    return restaurant_result(row, await declared_allergens(db, [row]))
+
+
+async def list_dishes(
+    db: AsyncSession,
+    params: CatalogQuery,
+    context: CatalogContext,
+    restaurant_id: str | None = None,
+) -> Page[DishResult]:
+    if (
+        restaurant_id is not None
+        and await db.scalar(select(Restaurant.id).where(Restaurant.id == restaurant_id)) is None
+    ):
+        raise HTTPException(404)
+    scope = restaurants_scope(params, context, restaurant_id, default_city=restaurant_id is None)
+    matched = matching_dishes(scope, params, context, by_restaurant=False)
+    query = select(scope, matched).join(matched, matched.c.restaurant_id == scope.c.id)
+    sorting = {
+        "rating_desc": matched.c.dish_rating.desc(),
+        "price_asc": matched.c.price_paise.asc(),
+        "price_desc": matched.c.price_paise.desc(),
+        "eta_asc": matched.c.eta_minutes.asc().nulls_last(),
+        "distance_asc": scope.c.distance_km.asc().nulls_last(),
+        "name_asc": matched.c.dish_name.asc(),
+    }
+    rows, total = await rows_for_page(
+        db, query, params, (sorting[params.sort_by], matched.c.dish_id)
+    )
+    allergens = await declared_allergens(db, rows)
+    return page([dish_result(row, allergens) for row in rows], params, total)
+
+
+async def get_dish(db: AsyncSession, dish_id: str, context: CatalogContext) -> DishResult:
+    params = CatalogQuery()
+    scope = restaurants_scope(params, context, None, default_city=False)
+    matched = matching_dishes(scope, params, context, by_restaurant=False, dish_id=dish_id)
+    query = select(scope, matched).join(matched, matched.c.restaurant_id == scope.c.id)
+    row = (await db.execute(query)).mappings().one_or_none()
+    if row is None:
+        raise HTTPException(404)
+    return dish_result(row, await declared_allergens(db, [row]))

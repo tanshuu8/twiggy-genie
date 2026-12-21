@@ -5,9 +5,9 @@ from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
+import app.models  # noqa: F401 — register tables in Alembic metadata
 from app.core.config import Settings
 from app.database.base import Base
-from app.models import identity  # noqa: F401 — register tables in Alembic metadata
 
 
 def run_migrations(connection: Connection) -> None:

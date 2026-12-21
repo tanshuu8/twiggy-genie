@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 1 | Foundation and dataset engineering | Foundation and v1 release audit complete. Compose PostgreSQL, pgvector, Redis, Elasticsearch, and FastAPI readiness verified. Database and search proposals prepared for review. |
 | 2 | Authentication and profiles | Browser sessions, profiles, addresses, MCP credentials, and isolated evaluation identities implemented. |
-| 3 | Commerce catalogue | Planned |
+| 3 | Commerce catalogue | Official ingestion, restaurant discovery, menus, profile eligibility, opening hours, and distance-based ETA implemented. |
 | 4 | Cart, checkout and order lifecycle | Planned |
 | 5 | Guardrails | Planned |
 | 6 | MCP server | Planned |
