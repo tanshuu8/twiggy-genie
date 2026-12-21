@@ -41,3 +41,12 @@ Codex used the audited v1 archive and its README to implement the catalogue sche
 - On both databases, the first import inserted 120 restaurants and 3,000 dishes. The second reported all rows unchanged. The persistent catalogue has 20 restaurants and 500 dishes in each city.
 - All 77 backend tests passed, including 17 focused catalogue cases. Ruff lint and formatting passed. Live requests covered the requested seven examples, including a 22-minute Hyderabad estimate with a local evaluation identity and zero Pune results for Paneer Biryani.
 - The backend was rebuilt on port 8000. The existing frontend build and source were left in place. Search indexing, embeddings, MCP transport, and checkout remain later phases.
+
+## Phase 4 cart and checkout
+
+Codex implemented the cart, checkout, order history, cancellation, and persistent status worker using the existing catalogue, identity, and PostgreSQL services. It used PowerShell, SQLAlchemy, Alembic, PostgreSQL, pytest, Ruff, Docker Compose, and live HTTP requests. The authorization design followed the OWASP transaction authorization guidance and PostgreSQL row-locking documentation.
+
+- Revision `20261221_commerce` passed an isolated upgrade, downgrade to the catalogue revision, re-upgrade, and Alembic consistency checks. The forward migration then ran on development port 55432 with preexisting account, profile, address, session, token, allergen, restaurant, and dish counts unchanged.
+- All 104 backend tests passed, including 27 new tests. Coverage exercised rollback, concurrent checkout with the same confirmation, snapshot immutability, the exact ₹2,000 boundary, the separate high-value receipt, cancellation boundaries, and restart recovery from the persisted schedule.
+- A fresh local evaluation identity added two Mysore Masala Dosas (`D0827`) from Chaat Darbar 34. Its quote total was 36,800 paise with a 30-minute ETA. The API rejected an invalid confirmation, placed one order, rejected replay, and recorded `PLACED` followed by `ACCEPTED` through the running worker. A separate order recorded `PLACED` then `CANCELLED`.
+- Ruff and both Compose configurations passed. Only the backend was rebuilt. The demonstration orders are local simulated records, and no payment or external dispatch was attempted.

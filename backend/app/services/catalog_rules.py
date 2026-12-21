@@ -2,11 +2,12 @@ import re
 from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Float, Integer, and_, case, cast, func, literal, or_
+from sqlalchemy import Float, Integer, and_, case, cast, false, func, literal, or_, select
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.identity import Diet
-from app.models.catalog import Dish, Restaurant
+from app.core.identity import CATALOGUE_ALLERGENS, Diet
+from app.models.catalog import Dish, DishAllergen, Restaurant
+from app.models.identity import Allergen
 
 LOCAL_ZONE = ZoneInfo("Asia/Kolkata")
 EARTH_RADIUS_KM = 6371.0088
@@ -60,3 +61,17 @@ def diet_eligibility(diet: Diet | None) -> ColumnElement[bool]:
     if diet == Diet.EGGETARIAN:
         return Dish.veg_type.in_(("veg", "egg"))
     return literal(True)
+
+
+def allergen_eligibility(exclusions: set[str]) -> ColumnElement[bool]:
+    if exclusions - set(CATALOGUE_ALLERGENS):
+        return false()
+    if not exclusions:
+        return literal(True)
+    conflict = (
+        select(DishAllergen.dish_id)
+        .join(Allergen)
+        .where(DishAllergen.dish_id == Dish.id, Allergen.name.in_(sorted(exclusions)))
+        .exists()
+    )
+    return and_(Dish.allergen_metadata_known, ~conflict)

@@ -38,6 +38,29 @@ class Settings(BaseSettings):
     mcp_token_ttl_seconds: int = Field(default=2592000, ge=1, le=7776000)
     eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
     delivery_speed_kmph: float = Field(default=20.0, gt=0, le=100, allow_inf_nan=False)
+    order_confirmation_ttl_seconds: int = Field(default=300, ge=1, le=3600)
+    order_simulator_enabled: bool = True
+    order_simulator_poll_seconds: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
+    order_accepted_seconds: int = Field(default=15, gt=0, le=86400)
+    order_preparing_seconds: int = Field(default=45, gt=0, le=86400)
+    order_out_for_delivery_seconds: int = Field(default=90, gt=0, le=86400)
+    order_delivered_seconds: int = Field(default=150, gt=0, le=86400)
+
+    @property
+    def order_simulation_offsets(self) -> tuple[int, int, int, int]:
+        return (
+            self.order_accepted_seconds,
+            self.order_preparing_seconds,
+            self.order_out_for_delivery_seconds,
+            self.order_delivered_seconds,
+        )
+
+    @model_validator(mode="after")
+    def validate_order_simulation(self) -> "Settings":
+        offsets = self.order_simulation_offsets
+        if offsets != tuple(sorted(set(offsets))):
+            raise ValueError("Order simulator offsets must be strictly increasing")
+        return self
 
     @property
     def secure_auth_cookie(self) -> bool:

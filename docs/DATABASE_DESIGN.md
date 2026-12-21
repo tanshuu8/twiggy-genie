@@ -28,6 +28,15 @@ Database constraints enforce stable invariants. The importer checks release-spec
 - Treat a false release open flag as a veto. Read valid daily windows in `Asia/Kolkata`, including overnight continuation, with inclusive opening and exclusive closing. Missing or malformed schedules yield unknown availability. Live stock, exceptions, and checkout revalidation are later work.
 - Phase 3 uses Haversine distance from the restaurant to an owned same-city address. It estimates travel minutes at configurable speed and adds the matching dish's preparation time. Future checkout can incorporate service zones, live route estimates, and multi-dish preparation.
 
-## Later commerce relationships
+## Phase 4 commerce relationships
 
-An authenticated user can own multiple carts, addresses, and orders. Cart lines reference dish IDs and quantities, with deterministic rules for a single-restaurant checkout. Use user-scoped reads and writes, a cart version, and a quote with expiry. Checkout snapshots dish IDs, prices, quantities, currency, and delivery terms so historical order totals survive changes to the catalogue. Store confirmation records as expiring, single-use, and bound to user, cart, version, quote, and address. Consume the approval and write the order in one transaction. Index orders by `(user_id, created_at)` for tracking, and use uniqueness over authorized idempotency keys to avoid duplicate creation on retry. These are proposed application records. The official dataset contains no transactions to seed or learn from.
+| Table | Relationships and invariants |
+| --- | --- |
+| `carts` | Unique owner FK and optional restaurant FK. The same active cart is reused after checkout, with a higher version. |
+| `cart_items` | Cart and dish FKs, unique cart/dish pair and quantity 1–99. |
+| `order_confirmations` | Owner, cart, version and address FK plus confirmation, quote and optional separate approval digests. Expiration, invalidation and consumption are recorded. Address deletion clears its FK and invalidates checkout. |
+| `orders` | Owner, cart, restaurant and unique confirmation FKs. An additional unique cart/version pair prevents duplicates from different previews. Order prices, address and simulation offsets are immutable snapshots. An owner/time index serves history and a partial due index serves the simulator. |
+| `order_items` | Order and dish FKs, unique order/dish pair, name, quantity, preparation time and unit price snapshots. Database triggers protect the snapshots and events. |
+| `order_events` | Order FK, generated cursor ID, effective and recorded timestamps, unique order/status pair. |
+
+The release contains no orders to import. Phase 4 creates order histories from explicit checkout requests. Orders retain their owning account for history, so evaluation-account cleanup must keep accounts with retained orders.

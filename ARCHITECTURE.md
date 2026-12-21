@@ -55,6 +55,12 @@ Phase 3 HTTP catalogue routes call shared catalogue services. The SQL pipeline s
 
 External clients and the LangGraph workflow will call the real Streamable HTTP MCP server at `/mcp` with per-user bearer tokens. Tool calls and HTTP routes will delegate to the same commerce services. Services will use authenticated user context, repository access scoped to that user, and one transaction for related writes.
 
+## Cart, checkout, and order lifecycle
+
+Cart edits and checkout serialize on the owner and cart rows. Profile and address writes share the owner lock. Checkout additionally takes PostgreSQL share locks on the current restaurant and dishes, then reuses the catalogue eligibility and availability rules. Preview binds a canonical quote digest to the owner, cart version, items, prices, owned address and profile restrictions. Checkout re-derives the quote and compares it under lock. Order snapshots and the initial event, single-use confirmation consumption, and the versioned cart reset commit together. A unique confirmation FK and unique cart/version pair constrain duplicate creation.
+
+Orders store simulation offsets and their next due time. Workers lock due orders with `FOR UPDATE SKIP LOCKED` and advance through any missed transitions from PostgreSQL. Cancellation uses the same order lock and accounts for due states before checking eligibility. Events are append-only and indexed by order and event ID for future SSE. Simulated transition clocks are separate from estimated delivery time. [PostgreSQL queue locking](https://www.postgresql.org/docs/16/sql-select.html)
+
 Text and speech will share a user-scoped conversation ID and PostgreSQL checkpoints. Speech-to-text will produce a user turn, and text-to-speech will render the assistant response. LangGraph will use structured outputs and provider-native tool calling through a provider-independent model interface. Gemini is the initial planned provider.
 
 ## Planned guardrails and search

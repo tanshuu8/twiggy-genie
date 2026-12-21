@@ -109,3 +109,43 @@ For example, use `/api/dishes?diet=veg&max_price=299.99&sort_by=price_asc` to br
 **Availability** uses a daily window in `Asia/Kolkata` with inclusive opening and exclusive closing. Overnight windows continue after midnight. A false release flag always closes the restaurant. Missing or malformed times produce `unknown`. The orderable flag describes catalogue opening status.
 
 **ETA** uses unrounded Haversine distance from the restaurant to a usable same-city address, then rounds up `distance_km / delivery_speed_kmph × 60` for travel and adds the matching dish's preparation time. The default speed is 20 km/h because the release supplies no routing speed. Response fields are `distance_km`, `preparation_minutes`, `travel_minutes`, and `eta_minutes`. Distance is displayed to three decimals. Closed venues and unavailable locations have no ETA. The estimate does not establish road routing, stock, or a delivery guarantee.
+
+## Phase 4 cart and orders
+
+Every route requires an authenticated identity. Browser writes require the session's CSRF header. An explicitly supplied evaluation or MCP bearer credential uses the same owner-scoped services. Commerce responses are private and have `Cache-Control: no-store`.
+
+| Method and path | Result |
+| --- | --- |
+| `GET /api/cart` | Current cart, restaurant status, item prices and quantities, totals, budget status, and ETA when available. Optional `address_id` selects an owned location for the estimate. |
+| `POST /api/cart/items` | Add `dish_id` and optional `quantity` (default 1). Adding the same dish increases that line's quantity. |
+| `PATCH /api/cart/items/{item_id}` | Set the line's `quantity`. |
+| `DELETE /api/cart/items/{item_id}` | Remove the owned line. |
+| `POST /api/cart/items/{item_id}/replace` | Atomically replace the owned line with `dish_id`. Optional `quantity` defaults to the old line's quantity. A replacement already in the cart receives the incoming quantity. |
+| `DELETE /api/cart` | Explicitly clear the active cart. |
+| `POST /api/orders/preview` | Return a quote and an expiring one-time `confirmation_id`. Request body may contain `address_id`. |
+| `POST /api/orders/confirm-high-value` | Separately approve the displayed total using `confirmation_id` and `expected_total_paise`. Returns a one-time `approval_id`. |
+| `POST /api/orders` | Place using `confirmation_id` and, for a high-value order, the matching `approval_id`. |
+| `GET /api/orders` | Paginated owned history. Page starts at 1 and page size is at most 100. |
+| `GET /api/orders/{order_id}` | Read an owned order's confirmed item, price and address snapshots. |
+| `GET /api/orders/{order_id}/track` | Read order status, next scheduled simulation time, and the persisted timeline. |
+| `POST /api/orders/{order_id}/cancel` | Cancel while the order is in `PLACED` or `ACCEPTED`. |
+
+Item operations use cart-line UUIDs returned by the API. Add, quantity update, and replacement accept an optional owned `address_id`, with the default address or profile city used for unaddressed cart operations. Checkout requires an owned same-city delivery address. A cart contains dishes from one restaurant. Adding across restaurants gives a conflict. Replacing the sole remaining line can switch restaurants because the caller explicitly replaced it. A failed operation leaves the cart unchanged, while every successful edit advances its version and invalidates previous previews.
+
+Totals use authoritative prices and integer paise. The archive provides no delivery fee, tax, or additional charge rules, so delivery and additional charges are zero. A configured profile budget is a hard ceiling. Browser users can explicitly revise it through `PATCH /api/profile` and request a new preview. Bearer identities cannot override their budgets in a cart or checkout request. Cart ETA adds straight-line travel time to the slowest item preparation time, assuming parallel preparation. When an otherwise usable owned address lacks coordinates, ETA is null.
+
+### Explicit confirmation
+
+1. Call `POST /api/orders/preview` and show the user the dishes, quantities, address, total, and expiry. The preview response reports whether the budget is exceeded and whether separate approval is required. The default lifetime is five minutes.
+2. Genie or an external MCP client must wait for an explicit human action on the displayed quote before placing it. Strictly above ₹2,000, show a separate high-value approval step. Submit the displayed total in paise to `/api/orders/confirm-high-value` only after that step. This returns a receipt tied to the same quote. Exactly ₹2,000 requires only the ordinary confirmation.
+3. Pass the one-time confirmation ID and any required approval ID to `POST /api/orders`. IDs are opaque and stored as digests. A boolean cannot substitute for either credential. The server verifies the authenticated owner and both credentials, rechecks the order terms, consumes the confirmation, writes the order and event, and clears the cart in one transaction. HTTP authentication alone cannot tell whether a human or an agent initiated a request, so tool clients must enforce the human interaction before sending it.
+
+```json
+{"confirmation_id":"<one-time confirmation>","approval_id":"<separate high-value receipt when required>"}
+```
+
+An unknown or cross-user resource returns 404. Expired, stale, or consumed confirmations, an over-budget cart, a restaurant closure, and missing high-value approval return a structured conflict. Review the updated quote and obtain fresh consent rather than retrying a stale preview. Future MCP `preview_order` and `place_order` tools can call the same service methods and must observe the same authorization boundaries.
+
+### Tracking and cancellation
+
+Orders start in `PLACED` and persist events for `ACCEPTED`, `PREPARING`, `OUT_FOR_DELIVERY`, and `DELIVERED`. The defaults are 15, 45, 90, and 150 seconds after placement. The next due time and timing offsets survive restarts. The worker advances missed statuses under PostgreSQL row locks. Tracking returns a cursor ID per event for future SSE. Cancellation shares the order lock, processes any due transitions, and permits `CANCELLED` only before preparation begins. The lifecycle simulates order handling locally and never contacts a merchant, courier, or payment provider.

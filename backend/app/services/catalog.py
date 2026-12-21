@@ -3,14 +3,14 @@ from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import Float, Integer, case, cast, false, func, null, or_, select
+from sqlalchemy import Float, Integer, case, cast, func, null, or_, select
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql import Select
 from sqlalchemy.sql.selectable import CTE
 from starlette.exceptions import HTTPException
 
-from app.core.identity import CATALOGUE_ALLERGENS, Diet, UserContext
+from app.core.identity import Diet, UserContext
 from app.models.catalog import Dish, DishAllergen, Restaurant
 from app.models.identity import Allergen
 from app.schemas.catalog import (
@@ -22,6 +22,7 @@ from app.schemas.catalog import (
 )
 from app.services.addresses import default_address, read_address
 from app.services.catalog_rules import (
+    allergen_eligibility,
     availability_status,
     diet_eligibility,
     haversine_km,
@@ -160,18 +161,9 @@ def matching_dishes(
     if params.max_eta_minutes is not None:
         query = query.where(eta <= params.max_eta_minutes)
 
-    exclusions = set(context.allergens) | set(params.exclude_allergens)
-    if exclusions - set(CATALOGUE_ALLERGENS):
-        return query.where(false()).cte("matching_dishes")
-    if exclusions:
-        conflict = (
-            select(DishAllergen.dish_id)
-            .join(Allergen)
-            .where(DishAllergen.dish_id == Dish.id, Allergen.name.in_(sorted(exclusions)))
-            .exists()
-        )
-        query = query.where(Dish.allergen_metadata_known, ~conflict)
-    return query.cte("matching_dishes")
+    return query.where(
+        allergen_eligibility(set(context.allergens) | set(params.exclude_allergens))
+    ).cte("matching_dishes")
 
 
 def availability(row: RowMapping) -> Availability:

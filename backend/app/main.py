@@ -1,9 +1,10 @@
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.exceptions import HTTPException
 from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.exceptions import ExceptionMiddleware
@@ -15,6 +16,20 @@ from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.database.session import create_engine
 from app.infrastructure.readiness import readiness_clients
 from app.services.accounts import PasswordService
+from app.services.order_simulator import run_order_simulator
+
+
+@asynccontextmanager
+async def order_simulator(
+    factory: async_sessionmaker[AsyncSession], poll_seconds: float
+) -> AsyncIterator[None]:
+    task = asyncio.create_task(run_order_simulator(factory, poll_seconds))
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -35,6 +50,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
             )
             app.state.readiness = await stack.enter_async_context(readiness_clients(config, engine))
+            if config.order_simulator_enabled and app.state.session_factory is not None:
+                await stack.enter_async_context(
+                    order_simulator(app.state.session_factory, config.order_simulator_poll_seconds)
+                )
             yield
 
     local_docs = config.app_environment != "production"

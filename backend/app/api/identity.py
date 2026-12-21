@@ -91,6 +91,22 @@ async def bearer_user(
     return await resolve_bearer_token(db, credentials.credentials if credentials else None)
 
 
+async def commerce_user(
+    request: Request,
+    db: Db,
+    cookie: PresentedCookie,
+    settings: AppSettings,
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> UserContext:
+    if "Authorization" in request.headers:
+        return await resolve_bearer_token(db, credentials.credentials if credentials else None)
+    identity = await resolve_browser_session(db, cookie)
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        check_browser_origin(request, settings)
+        require_csrf(request, identity, None)
+    return identity.context
+
+
 CookieUser = Annotated[UserContext, Depends(cookie_user)]
 CookieMutation = Annotated[UserContext, Depends(csrf_user)]
 CsrfSession = Annotated[BrowserIdentity, Depends(require_csrf)]

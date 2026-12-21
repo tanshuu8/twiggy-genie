@@ -10,6 +10,14 @@ from app.core.logging import logger
 from app.schemas.catalog import CatalogQuery
 
 
+class CommerceError(HTTPException):
+    """An HTTP error with a fixed, client-safe commerce message."""
+
+    def __init__(self, status: int, code: str, message: str) -> None:
+        super().__init__(status, detail=message)
+        self.code = code
+
+
 def error_response(
     request: Request,
     status: int,
@@ -31,6 +39,8 @@ def error_response(
 
 
 async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
+    if isinstance(exc, CommerceError):
+        return error_response(request, exc.status_code, exc.code, exc.detail)
     try:
         status = HTTPStatus(exc.status_code)
         return error_response(

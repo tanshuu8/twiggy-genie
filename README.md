@@ -2,7 +2,7 @@
 
 Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Orders, MCP transport and tools, recommendations, and conversational ordering remain later phases.
+Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. MCP transport and tools, recommendations, and conversational ordering remain later phases.
 
 ## Stack
 
@@ -109,9 +109,12 @@ Use the root `.env` for development. Process environment variables take preceden
 | `AUTH_RATE_WINDOW_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT`, `AUTH_LOGIN_RATE_LIMIT`, `AUTH_LOGIN_EMAIL_RATE_LIMIT`, `AUTH_EVAL_RATE_LIMIT` | Authentication and evaluation request limits. |
 | `MCP_TOKEN_TTL_SECONDS`, `EVAL_TOKEN_TTL_SECONDS` | Credential lifetimes. Defaults are 30 days and 24 hours. |
 | `DELIVERY_SPEED_KMPH` | Configurable straight-line ETA speed, 20 km/h by default. |
+| `ORDER_CONFIRMATION_TTL_SECONDS` | Checkout preview lifetime. Defaults to 300 seconds. |
+| `ORDER_SIMULATOR_ENABLED`, `ORDER_SIMULATOR_POLL_SECONDS` | Enable the persistent worker and configure its polling interval. Defaults are true and one second. |
+| `ORDER_ACCEPTED_SECONDS`, `ORDER_PREPARING_SECONDS`, `ORDER_OUT_FOR_DELIVERY_SECONDS`, `ORDER_DELIVERED_SECONDS` | Simulation offsets from placement. Defaults are 15, 45, 90, and 150 seconds. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL location for the native app. Compose also uses the port for its host binding. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection settings. Blank password disables the native PostgreSQL integration. |
 | `REDIS_URL`, `ELASTICSEARCH_URL` | Optional dependency URLs. Blank leaves the integration unconfigured in native runs. |
 | `VITE_API_URL` | Browser-facing API base URL. |
 
-See [API endpoints](docs/API.md), [authentication](docs/AUTHENTICATION.md), [architecture](ARCHITECTURE.md), and the [roadmap](ROADMAP.md).
+See [cart and order API](docs/API.md#phase-4-cart-and-orders), [authentication](docs/AUTHENTICATION.md), [architecture](ARCHITECTURE.md), and the [roadmap](ROADMAP.md).
