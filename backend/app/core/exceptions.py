@@ -18,7 +18,7 @@ def error_response(
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status,
-        headers=headers,
+        headers={"Cache-Control": "no-store", **(headers or {})},
         content={
             "error": {
                 "code": code,

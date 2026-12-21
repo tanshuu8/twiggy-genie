@@ -10,6 +10,43 @@
   --font-sans: "Segoe UI", Arial, sans-serif;
 }
 
+@layer components {
+  .account-title {
+    @apply text-3xl font-bold tracking-tight text-charcoal sm:text-4xl;
+  }
+
+  .account-card {
+    @apply rounded-2xl border border-border bg-white p-5 shadow-sm sm:p-7;
+  }
+
+  .account-field {
+    @apply grid min-w-0 gap-2 text-sm font-medium;
+  }
+
+  .account-input,
+  .account-field > input,
+  .account-field > select,
+  .account-field > textarea {
+    @apply min-w-0 rounded-xl border border-border bg-background px-3 py-2.5 text-base text-charcoal;
+  }
+
+  .account-button {
+    @apply inline-flex min-h-10 cursor-pointer items-center justify-center gap-2 rounded-xl border border-transparent px-4 py-2 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .account-button.primary {
+    @apply bg-primary text-charcoal hover:bg-orange-500;
+  }
+
+  .account-button.secondary {
+    @apply border-border bg-white text-charcoal hover:bg-orange-50;
+  }
+
+  .account-error {
+    @apply rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800;
+  }
+}
+
 @layer base {
   body {
     @apply bg-background text-charcoal antialiased;

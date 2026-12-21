@@ -10,6 +10,22 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: twiggy_test
+          POSTGRES_PASSWORD: ci-disposable-postgres
+          POSTGRES_DB: twiggy_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U twiggy_test -d twiggy_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    env:
+      TWIGGY_TEST_DATABASE_URL: postgresql+asyncpg://twiggy_test:ci-disposable-postgres@127.0.0.1:5432/twiggy_test
     defaults:
       run:
         working-directory: backend

@@ -7,6 +7,9 @@ flowchart LR
     Browser["React development screen"] -->|"GET /api/health"| API["FastAPI"]
     Ops["Readiness caller"] -->|"GET /api/ready"| API
     API --> Probes["Infrastructure probes"]
+    Browser -->|"Identity and profile routes"| API
+    API --> Identity["Browser sessions and bearer identity"]
+    Identity --> PG
     Probes --> PG["PostgreSQL + pgvector"]
     Probes --> Redis["Redis (optional)"]
     Probes --> Elastic["Elasticsearch (optional)"]
@@ -27,7 +30,7 @@ flowchart LR
 | `core` | Settings, error envelopes, request correlation, and JSON application logging. |
 | `database`, `migrations` | Async engine and session lifecycle, ORM metadata and Alembic schema history. |
 | `infrastructure` | Independently check configured dependencies and report their availability. |
-| `models`, `repositories`, `services` | Planned persistence models, data access and transactional business operations. |
+| `models`, `services` | Identity persistence, authentication, user-scoped profile and address operations, and atomic evaluation issuance. |
 | `mcp_server`, `agent`, `llm`, `guardrails` | Planned MCP transport, conversation state machine, provider adapter, and policy enforcement. |
 | `search`, `recommendations`, `voice`, `workers` | Planned retrieval, user-aware ranking, speech integration, and background tasks. |
 | `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
@@ -36,7 +39,11 @@ flowchart LR
 
 Uvicorn passes requests to FastAPI. The application accepts a UUID correlation ID or generates one, enforces CORS for configured browser origins, and routes the request. Liveness returns immediately. Readiness runs a PostgreSQL `SELECT 1`, Redis `PING`, and an Elasticsearch cluster-health request concurrently when configured. PostgreSQL failure yields 503. Redis and Elasticsearch failures are visible individually and allow degraded operation. The app logs a request ID, route template, and status. Responses and diagnostics omit infrastructure URLs, incoming tokens, and raw exception messages.
 
-Application lifespan owns the connection pools, initializes them without eagerly contacting optional services, and closes them during shutdown. Alembic uses the same PostgreSQL settings. Its current metadata is empty while the [dataset-backed schema proposal](docs/DATABASE_DESIGN.md) awaits review.
+Application lifespan owns the connection pools, initializes them without eagerly contacting optional services, and closes them during shutdown. Alembic uses the same PostgreSQL settings. The Phase 2 migration installs identity tables and the canonical allergen vocabulary. The [catalogue schema proposal](docs/DATABASE_DESIGN.md) remains separate.
+
+## Identity boundaries
+
+Browser routes resolve the HTTP-only session cookie and require session-bound CSRF on mutations. MCP credentials and public evaluation issuance use expiring opaque bearer credentials with stored digests. Each authenticated request constructs its own user context. Services use that context to scope reads and writes. An evaluation identity is a fresh user with its own profile, restrictions, and delivery location, so later commerce services can apply the same rules to both account types. See [authentication and identity](docs/AUTHENTICATION.md) for the schema diagram and lifecycle.
 
 ## Planned MCP and conversation flow
 

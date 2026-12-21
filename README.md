@@ -1,8 +1,8 @@
 # Twiggy Genie
 
-Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 1B provides a FastAPI service with liveness and readiness checks, an async database and migration setup, a React development landing screen, and local Compose infrastructure.
+Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-The official v1 competition dataset is available. The local release audit verified 120 restaurants, 3,000 dishes, and 40 evaluation intents. Catalogue models, user profiles, orders, MCP tools, recommendations, and conversational ordering are scheduled for later phases.
+The official v1 competition dataset is available. The local release audit verified 120 restaurants, 3,000 dishes, and 40 evaluation intents. Catalogue models, orders, MCP transport and tools, recommendations, and conversational ordering are scheduled for later phases.
 
 ## Stack
 
@@ -23,7 +23,11 @@ npm.cmd ci --strict-peer-deps
 Pop-Location
 ```
 
-For a native Windows run, set `POSTGRES_PASSWORD` in `.env` if you have a development database. Leave it blank for a liveness-only run. Open two PowerShell terminals from the repository root.
+For a native Windows run, set `POSTGRES_PASSWORD` and the database connection fields for your development database. Leave the password blank for a liveness-only run. Run the forward migration before using identity endpoints, then open two PowerShell terminals from the repository root.
+
+```powershell
+uv run --directory backend --no-sync alembic upgrade head
+```
 
 ```powershell
 uv run --directory backend --no-sync uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --reload --no-access-log --no-proxy-headers
@@ -34,7 +38,7 @@ Set-Location frontend
 npm.cmd run dev
 ```
 
-Open [the frontend](http://localhost:5173), [API docs](http://localhost:8000/docs), [liveness](http://localhost:8000/api/health), or [readiness](http://localhost:8000/api/ready). The landing screen checks liveness. Readiness returns HTTP 503 when PostgreSQL is missing or unreachable. It returns HTTP 200 with `degraded` when PostgreSQL is reachable and an optional dependency is missing or unreachable.
+Open [the frontend](http://localhost:5173), [API docs](http://localhost:8000/docs), [liveness](http://localhost:8000/api/health), or [readiness](http://localhost:8000/api/ready). Use the same hostname for the browser and API so the cookie works. The landing screen checks liveness. Readiness returns HTTP 503 when PostgreSQL is missing or unreachable. It returns HTTP 200 with `degraded` when PostgreSQL is reachable and an optional dependency is missing or unreachable.
 
 ## Docker development
 
@@ -43,6 +47,7 @@ Start Docker Desktop and select the Linux engine. Copy `.env.example` to the roo
 ```powershell
 docker compose config --quiet
 docker compose up -d --build --wait
+docker compose exec backend alembic upgrade head
 docker compose ps
 docker compose exec postgres psql -U twiggy -d twiggy -c "SELECT extversion FROM pg_extension WHERE extname = 'vector';"
 ```
@@ -78,7 +83,7 @@ npm.cmd run build
 Pop-Location
 ```
 
-To inspect the migration foundation from the repository root, run `uv run --directory backend --no-sync alembic heads`. The history is empty until the first dataset-backed model is added.
+To inspect schema agreement, run `uv run --directory backend --no-sync alembic check` against a migrated database. Set `TWIGGY_TEST_DATABASE_URL` to a separate loopback PostgreSQL database whose name starts with `twiggy_test` to run the real PostgreSQL identity tests. The test suite uses a disposable schema. GitHub Actions provides an isolated PostgreSQL service. Use a disposable database for downgrade verification. See [authentication setup and testing](docs/AUTHENTICATION.md).
 
 ## Environment variables
 
@@ -90,9 +95,13 @@ Use the root `.env` for development. Process environment variables take preceden
 | `LOG_LEVEL` | Minimum level for structured application events. |
 | `CORS_ORIGINS` | JSON array of explicit browser origins. |
 | `PROBE_TIMEOUT_SECONDS` | Per-dependency readiness timeout. |
+| `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAMESITE` | Local defaults are false and lax. Production forces secure cookies. |
+| `AUTH_SESSION_TTL_SECONDS` | Browser session lifetime. Defaults to 12 hours. |
+| `AUTH_RATE_WINDOW_SECONDS`, `AUTH_SIGNUP_RATE_LIMIT`, `AUTH_LOGIN_RATE_LIMIT`, `AUTH_LOGIN_EMAIL_RATE_LIMIT`, `AUTH_EVAL_RATE_LIMIT` | Authentication and evaluation request limits. |
+| `MCP_TOKEN_TTL_SECONDS`, `EVAL_TOKEN_TTL_SECONDS` | Credential lifetimes. Defaults are 30 days and 24 hours. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL location for the native app. Compose also uses the port for its host binding. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection settings. Blank password disables the native PostgreSQL integration. |
 | `REDIS_URL`, `ELASTICSEARCH_URL` | Optional dependency URLs. Blank leaves the integration unconfigured in native runs. |
 | `VITE_API_URL` | Browser-facing API base URL. |
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) and [ROADMAP.md](ROADMAP.md) for planned work.
+See [API endpoints](docs/API.md), [authentication](docs/AUTHENTICATION.md), [architecture](ARCHITECTURE.md), and the [roadmap](ROADMAP.md).

@@ -3,7 +3,7 @@
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 1 | Foundation and dataset engineering | Foundation and v1 release audit complete. Compose PostgreSQL, pgvector, Redis, Elasticsearch, and FastAPI readiness verified. Database and search proposals prepared for review. |
-| 2 | Authentication and profiles | Planned |
+| 2 | Authentication and profiles | Browser sessions, profiles, addresses, MCP credentials, and isolated evaluation identities implemented. |
 | 3 | Commerce catalogue | Planned |
 | 4 | Cart, checkout and order lifecycle | Planned |
 | 5 | Guardrails | Planned |

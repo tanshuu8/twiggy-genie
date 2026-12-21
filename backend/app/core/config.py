@@ -2,7 +2,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import URL
 
@@ -27,6 +27,26 @@ class Settings(BaseSettings):
 
     redis_url: SecretStr | None = None
     elasticsearch_url: SecretStr | None = None
+    auth_cookie_secure: bool = False
+    auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
+    auth_session_ttl_seconds: int = Field(default=43200, ge=60, le=2592000)
+    auth_rate_window_seconds: int = Field(default=60, ge=1, le=3600)
+    auth_signup_rate_limit: int = Field(default=8, ge=1, le=10000)
+    auth_login_rate_limit: int = Field(default=20, ge=1, le=10000)
+    auth_login_email_rate_limit: int = Field(default=10, ge=1, le=10000)
+    auth_eval_rate_limit: int = Field(default=120, ge=1, le=10000)
+    mcp_token_ttl_seconds: int = Field(default=2592000, ge=1, le=7776000)
+    eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
+
+    @property
+    def secure_auth_cookie(self) -> bool:
+        return self.app_environment == "production" or self.auth_cookie_secure
+
+    @model_validator(mode="after")
+    def validate_cookie(self) -> "Settings":
+        if self.auth_cookie_samesite == "none" and not self.secure_auth_cookie:
+            raise ValueError("SameSite=None requires secure authentication cookies")
+        return self
 
     @field_validator("postgres_password", "redis_url", "elasticsearch_url", mode="before")
     @classmethod

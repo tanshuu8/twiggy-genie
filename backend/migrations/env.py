@@ -7,6 +7,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings
 from app.database.base import Base
+from app.models import identity  # noqa: F401 — register tables in Alembic metadata
 
 
 def run_migrations(connection: Connection) -> None:
@@ -32,5 +33,7 @@ if context.is_offline_mode():
     context.configure(dialect_name="postgresql", target_metadata=Base.metadata, literal_binds=True)
     with context.begin_transaction():
         context.run_migrations()
+elif (connection := context.config.attributes.get("connection")) is not None:
+    run_migrations(connection)
 else:
     asyncio.run(run_online())
