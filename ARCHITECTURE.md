@@ -19,9 +19,9 @@ flowchart LR
     Text["Text and voice entry points (planned)"] -.-> Agent["LangGraph (planned)"]
     Agent -.-> MCP["Streamable HTTP /mcp (planned)"]
     External["External MCP clients (planned)"] -.-> MCP
-    MCP -.-> Services["Shared commerce services (planned)"]
-    API -.-> Services
-    Services -.-> PG
+    MCP -.-> Services["Shared commerce services"]
+    API --> Services
+    Services --> PG
 ```
 
 ## Module responsibilities
@@ -33,7 +33,8 @@ flowchart LR
 | `database`, `migrations` | Async engine and session lifecycle, ORM metadata and Alembic schema history. |
 | `infrastructure` | Independently check configured dependencies and report their availability. |
 | `models`, `services` | Identity persistence, authentication, user-scoped profile and address operations, and atomic evaluation issuance. |
-| `mcp_server`, `agent`, `llm`, `guardrails` | Planned MCP transport, conversation state machine, provider adapter, and policy enforcement. |
+| `guardrails` | Deterministic eligibility, spending and confirmation policies, structured decisions, and catalogue data projections. |
+| `mcp_server`, `agent`, `llm` | Planned MCP transport, conversation state machine, and provider adapter. |
 | `search`, `recommendations`, `voice`, `workers` | Planned retrieval, user-aware ranking, speech integration, and background tasks. |
 | `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
 
@@ -63,9 +64,9 @@ Orders store simulation offsets and their next due time. Workers lock due orders
 
 Text and speech will share a user-scoped conversation ID and PostgreSQL checkpoints. Speech-to-text will produce a user turn, and text-to-speech will render the assistant response. LangGraph will use structured outputs and provider-native tool calling through a provider-independent model interface. Gemini is the initial planned provider.
 
-## Planned guardrails and search
+## Guardrails and planned search
 
-Menus and restaurant descriptions will be treated as untrusted data. The official release includes eight reviewed descriptions with instruction-like content. Keep raw descriptions out of LLM context, search documents, embeddings, and MCP responses. Commerce services will resolve canonical IDs and prices, check authorization server-side, and enforce dietary or allergen constraints according to the available verified data. Order placement will require a valid confirmation bound to the authenticated user, cart version, quote, and address, expiring and consumed atomically with the order. See [security analysis](docs/SECURITY_ANALYSIS.md).
+Phase 5 shares dietary and allergen predicates across discovery, cart edits, and checkout. A cart persists narrowed request constraints and an optional browser-approved budget revision. A high-value warning has a distinct server-issued receipt and precedes the second approval. Operational catalogue projections expose structured fields, and raw descriptions remain confined to the local archive. See [commerce guardrails](docs/GUARDRAILS.md) and [security analysis](docs/SECURITY_ANALYSIS.md).
 
 Elasticsearch will provide lexical search. PostgreSQL and pgvector will support vector retrieval and authoritative commerce data. A shared retrieval layer will fuse results, apply deterministic eligibility and personalization, and handle optional search outages using available data. The v1 release contains catalogue ratings and no order history. Start with content-based recommendations and exact vector search at this catalogue size, then reevaluate with measured relevance and latency. See the [search design](docs/SEARCH_DESIGN.md) and [evaluation intent analysis](docs/INTENT_ANALYSIS.md).
 

@@ -1,5 +1,6 @@
 import json
 import logging
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from logging.config import dictConfig
 from uuid import UUID, uuid4
@@ -8,6 +9,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 logger = logging.getLogger("twiggy")
+correlation_id: ContextVar[str | None] = ContextVar("correlation_id", default=None)
 
 
 class JsonFormatter(logging.Formatter):
@@ -17,7 +19,18 @@ class JsonFormatter(logging.Formatter):
             "level": record.levelname,
             "event": record.getMessage(),
         }
-        for name in ("request_id", "method", "route", "status", "dependency", "error_type"):
+        for name in (
+            "request_id",
+            "method",
+            "route",
+            "status",
+            "dependency",
+            "error_type",
+            "operation",
+            "policy_category",
+            "decision",
+            "error_code",
+        ):
             if hasattr(record, name):
                 fields[name] = getattr(record, name)
         return json.dumps(fields)
@@ -68,4 +81,8 @@ class RequestLoggingMiddleware:
                 )
             await send(message)
 
-        await self.app(scope, receive, send_with_request_id)
+        token = correlation_id.set(request_id)
+        try:
+            await self.app(scope, receive, send_with_request_id)
+        finally:
+            correlation_id.reset(token)

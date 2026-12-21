@@ -11,6 +11,10 @@ from sqlalchemy.sql.selectable import CTE
 from starlette.exceptions import HTTPException
 
 from app.core.identity import Diet, UserContext
+from app.guardrails.context import SpendingLimit, merge_allergens, narrow_diet, tighter
+from app.guardrails.decisions import PolicyDecision
+from app.guardrails.policy_engine import allergen_checks, diet_eligibility
+from app.guardrails.untrusted_content import display_text
 from app.models.catalog import Dish, DishAllergen, Restaurant
 from app.models.identity import Allergen
 from app.schemas.catalog import (
@@ -21,13 +25,7 @@ from app.schemas.catalog import (
     RestaurantResult,
 )
 from app.services.addresses import default_address, read_address
-from app.services.catalog_rules import (
-    allergen_eligibility,
-    availability_status,
-    diet_eligibility,
-    haversine_km,
-    travel_minutes,
-)
+from app.services.catalog_rules import availability_status, haversine_km, travel_minutes
 from app.services.profiles import read_profile, to_paise
 
 
@@ -90,7 +88,20 @@ def restaurants_scope(
             ),
             else_=distance,
         )
-    statement = select(Restaurant, status.label("availability"), distance.label("distance_km"))
+    statement = select(
+        Restaurant.id,
+        Restaurant.name,
+        Restaurant.city,
+        Restaurant.cuisine,
+        Restaurant.rating,
+        Restaurant.price_band,
+        Restaurant.latitude,
+        Restaurant.longitude,
+        Restaurant.opens_at,
+        Restaurant.closes_at,
+        status.label("availability"),
+        distance.label("distance_km"),
+    )
     city = params.city or (context.city if default_city else None)
     if city:
         statement = statement.where(Restaurant.city == city)
@@ -131,7 +142,7 @@ def matching_dishes(
             eta.label("eta_minutes"),
         )
         .join(scope, scope.c.id == Dish.restaurant_id)
-        .where(diet_eligibility(context.diet), diet_eligibility(params.diet))
+        .where(Dish.is_available, diet_eligibility(narrow_diet(context.diet, params.diet)))
     )
     if dish_id is not None:
         query = query.where(Dish.id == dish_id)
@@ -148,9 +159,17 @@ def matching_dishes(
         query = query.where(Dish.jain_friendly == params.jain_friendly)
     if params.min_price is not None:
         query = query.where(Dish.price_paise >= to_paise(params.min_price))
-    limits = [to_paise(price) for price in (context.budget, params.max_price) if price is not None]
-    if limits:
-        query = query.where(Dish.price_paise <= min(limits))
+    limit = tighter(
+        SpendingLimit(limit_paise=to_paise(context.budget)) if context.budget is not None else None,
+        SpendingLimit(limit_paise=to_paise(params.max_price), comparison=params.price_comparison)
+        if params.max_price is not None
+        else None,
+        SpendingLimit(limit_paise=params.max_price_paise, comparison=params.price_comparison)
+        if params.max_price_paise is not None
+        else None,
+    )
+    if limit is not None:
+        query = query.where(Dish.price_paise <= limit.maximum_paise)
     if params.min_rating is not None:
         rating = scope.c.rating if by_restaurant else Dish.rating
         query = query.where(rating >= params.min_rating)
@@ -161,9 +180,8 @@ def matching_dishes(
     if params.max_eta_minutes is not None:
         query = query.where(eta <= params.max_eta_minutes)
 
-    return query.where(
-        allergen_eligibility(set(context.allergens) | set(params.exclude_allergens))
-    ).cte("matching_dishes")
+    allergens = allergen_checks(merge_allergens(context.allergens, params.exclude_allergens))
+    return query.where(allergens.known, ~allergens.conflict).cte("matching_dishes")
 
 
 def availability(row: RowMapping) -> Availability:
@@ -195,7 +213,7 @@ def dish_result(row: RowMapping, allergens: dict[str, list[str]]) -> DishResult:
     return DishResult(
         id=row["dish_id"],
         restaurant_id=row["restaurant_id"],
-        name=row["dish_name"],
+        name=display_text(row["dish_name"]),
         veg_type=row["veg_type"],
         jain_friendly=row["jain_friendly"],
         spice_level=row["spice_level"],
@@ -215,7 +233,7 @@ def restaurant_result(row: RowMapping, allergens: dict[str, list[str]]) -> Resta
     minimum = row["min_price_paise"]
     return RestaurantResult(
         id=row["id"],
-        name=row["name"],
+        name=display_text(row["name"]),
         city=row["city"],
         cuisine=row["cuisine"],
         rating=row["rating"],
@@ -286,6 +304,7 @@ async def list_restaurants(
         "name_asc": scope.c.name.asc(),
     }
     rows, total = await rows_for_page(db, query, params, (sorting[params.sort_by], scope.c.id))
+    PolicyDecision("catalogue_filter_applied").enforce("search_restaurants")
     allergens = await declared_allergens(db, rows)
     return page([restaurant_result(row, allergens) for row in rows], params, total)
 
@@ -301,6 +320,7 @@ async def get_restaurant(
     row = (await db.execute(query)).mappings().one_or_none()
     if row is None:
         raise HTTPException(404)
+    PolicyDecision("catalogue_filter_applied").enforce("get_restaurant")
     return restaurant_result(row, await declared_allergens(db, [row]))
 
 
@@ -329,6 +349,7 @@ async def list_dishes(
     rows, total = await rows_for_page(
         db, query, params, (sorting[params.sort_by], matched.c.dish_id)
     )
+    PolicyDecision("catalogue_filter_applied").enforce("list_dishes")
     allergens = await declared_allergens(db, rows)
     return page([dish_result(row, allergens) for row in rows], params, total)
 
@@ -341,4 +362,5 @@ async def get_dish(db: AsyncSession, dish_id: str, context: CatalogContext) -> D
     row = (await db.execute(query)).mappings().one_or_none()
     if row is None:
         raise HTTPException(404)
+    PolicyDecision("catalogue_filter_applied").enforce("get_dish")
     return dish_result(row, await declared_allergens(db, [row]))

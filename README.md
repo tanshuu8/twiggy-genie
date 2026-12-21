@@ -2,7 +2,7 @@
 
 Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. MCP transport and tools, recommendations, and conversational ordering remain later phases.
+Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md) for diet, allergies, spending, untrusted catalogue content, and checkout approval. MCP transport and tools, recommendations, and conversational ordering remain later phases.
 
 ## Stack
 

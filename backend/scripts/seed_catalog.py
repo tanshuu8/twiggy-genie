@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.config import Settings
 from app.core.identity import CATALOGUE_ALLERGENS, City, Cuisine
 from app.database.session import create_engine
+from app.guardrails.untrusted_content import MenuItemId, VenueId
 from app.models.catalog import Cuisine as CuisineRow
 from app.models.catalog import Dish, DishAllergen, Restaurant
 from app.models.identity import Allergen
@@ -31,14 +32,12 @@ IMPORT_LOCK = 60231271
 type Values = dict[str, Any]
 type Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 type Rating = Annotated[float, Field(ge=0, le=5, allow_inf_nan=False)]
-type RestaurantId = Annotated[str, StringConstraints(pattern=r"^R[0-9]{3}$")]
-type DishId = Annotated[str, StringConstraints(pattern=r"^D[0-9]{4}$")]
 
 
 class SourceRestaurant(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    id: RestaurantId
+    id: VenueId
     name: Label
     city: City
     cuisine: Cuisine
@@ -53,8 +52,8 @@ class SourceRestaurant(BaseModel):
 class SourceDish(BaseModel):
     model_config = ConfigDict(strict=True)
 
-    id: DishId
-    restaurant_id: RestaurantId
+    id: MenuItemId
+    restaurant_id: VenueId
     name: Label
     veg_type: VegType
     jain_friendly: bool

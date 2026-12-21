@@ -1,12 +1,14 @@
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
 
 from app.core.identity import UserContext
+from app.guardrails.confirmation import invalidate_user_previews
+from app.models.commerce import Cart
 from app.models.identity import Allergen, User, UserAllergen, UserProfile, utc_now
 from app.schemas.identity import ProfileResponse, ProfileUpdate
 
@@ -68,6 +70,7 @@ async def update_profile(
 ) -> ProfileResponse:
     user = await lock_user(db, context.user_id)
     profile = await db.get(UserProfile, user.id)
+    previous = await read_profile(db, context) if profile is not None else None
     if profile is None:
         profile = UserProfile(user_id=user.id)
         db.add(profile)
@@ -84,5 +87,16 @@ async def update_profile(
     profile.updated_at = utc_now()
     await db.flush()
     result = await read_profile(db, context)
+    if previous is not None and (
+        previous.diet != result.diet
+        or previous.allergens != result.allergens
+        or previous.city != result.city
+        or previous.budget != result.budget
+    ):
+        await invalidate_user_previews(db, context.user_id, utc_now())
+    if previous is not None and previous.budget != result.budget:
+        await db.execute(
+            update(Cart).where(Cart.user_id == context.user_id).values(budget_revision=None)
+        )
     await db.commit()
     return result

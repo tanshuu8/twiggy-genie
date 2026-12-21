@@ -58,6 +58,11 @@ CITY_ALIASES = {city.casefold(): city for city in CITY_LOCATIONS} | {
 }
 CATALOGUE_ALLERGENS = ("dairy", "egg", "gluten", "peanut", "shellfish", "soy", "tree_nut")
 ALLERGEN_ALIASES = {
+    "milk": "dairy",
+    "groundnut": "peanut",
+    "groundnuts": "peanut",
+    "moongphali": "peanut",
+    "moongfali": "peanut",
     "eggs": "egg",
     "peanuts": "peanut",
     "soya": "soy",
@@ -69,6 +74,7 @@ ALLERGEN_ALIASES = {
     "tree nuts": "tree_nut",
     "treenut": "tree_nut",
     "treenuts": "tree_nut",
+    "shell fish": "shellfish",
 }
 
 
@@ -79,7 +85,7 @@ def normalize_city(value: object) -> object:
 
 
 def normalize_allergen(value: str) -> str:
-    if any(category(char).startswith("C") for char in value):
+    if any(category(char).startswith("C") and char != "\t" for char in value):
         raise ValueError("Allergen names cannot contain control characters.")
     name = " ".join(value.casefold().split())
     if not 1 <= len(name) <= 100:

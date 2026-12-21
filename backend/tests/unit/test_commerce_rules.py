@@ -3,14 +3,15 @@ from uuid import uuid4
 import pytest
 
 from app.core.exceptions import CommerceError
+from app.guardrails.confirmation import high_value
+from app.guardrails.context import SpendingLimit
 from app.services.carts import CartOperation, apply_edit, summarize_price
-from app.services.checkout import high_value
 
 
 def test_high_value_threshold_and_paise_arithmetic() -> None:
     assert not high_value(200_000)
     assert high_value(200_001)
-    pricing, budget = summarize_price(200_001, 200_000)
+    pricing, budget = summarize_price(200_001, SpendingLimit(limit_paise=200_000))
     assert pricing.total_paise == 200_001
     assert budget.status == "over_budget" and budget.remaining_paise == -1
 

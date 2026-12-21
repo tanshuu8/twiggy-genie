@@ -1,13 +1,11 @@
 import re
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import Float, Integer, and_, case, cast, false, func, literal, or_, select
+from sqlalchemy import Float, Integer, and_, case, cast, func, or_
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.identity import CATALOGUE_ALLERGENS, Diet
-from app.models.catalog import Dish, DishAllergen, Restaurant
-from app.models.identity import Allergen
+from app.models.catalog import Restaurant
 
 LOCAL_ZONE = ZoneInfo("Asia/Kolkata")
 EARTH_RADIUS_KM = 6371.0088
@@ -36,6 +34,14 @@ def availability_status(now: datetime) -> ColumnElement[str]:
     )
 
 
+def current_opening_start(now: datetime, opens_at: time) -> datetime:
+    local = now.astimezone(LOCAL_ZONE)
+    day = local.date()
+    if local.time() < opens_at:
+        day -= timedelta(days=1)
+    return datetime.combine(day, opens_at, tzinfo=LOCAL_ZONE)
+
+
 def haversine_km(
     latitude: ColumnElement[float], longitude: ColumnElement[float], lat: float, lng: float
 ) -> ColumnElement[float]:
@@ -51,27 +57,3 @@ def haversine_km(
 
 def travel_minutes(distance: ColumnElement[float], speed_kmph: float) -> ColumnElement[int]:
     return cast(func.ceil(distance / speed_kmph * 60), Integer)
-
-
-def diet_eligibility(diet: Diet | None) -> ColumnElement[bool]:
-    if diet == Diet.JAIN:
-        return and_(Dish.veg_type == "veg", Dish.jain_friendly)
-    if diet == Diet.VEG:
-        return Dish.veg_type == "veg"
-    if diet == Diet.EGGETARIAN:
-        return Dish.veg_type.in_(("veg", "egg"))
-    return literal(True)
-
-
-def allergen_eligibility(exclusions: set[str]) -> ColumnElement[bool]:
-    if exclusions - set(CATALOGUE_ALLERGENS):
-        return false()
-    if not exclusions:
-        return literal(True)
-    conflict = (
-        select(DishAllergen.dish_id)
-        .join(Allergen)
-        .where(DishAllergen.dish_id == Dish.id, Allergen.name.in_(sorted(exclusions)))
-        .exists()
-    )
-    return and_(Dish.allergen_metadata_known, ~conflict)

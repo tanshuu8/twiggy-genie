@@ -3,16 +3,21 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from app.api.identity import AppSettings, Db, commerce_user, no_store
+from app.api.identity import AppSettings, CookieMutation, Db, commerce_user, no_store
 from app.core.identity import UserContext
+from app.guardrails.context import RequestConstraints
 from app.models.identity import utc_now
 from app.schemas.catalog import Page
 from app.schemas.commerce import (
     AddItem,
+    BudgetRevisionRequest,
+    CartRequest,
     CartView,
     Destination,
     HighValueApproval,
+    HighValueApprovalRequest,
     HighValueRequest,
+    HighValueWarning,
     HistoryQuery,
     OrderPreview,
     OrderView,
@@ -51,6 +56,7 @@ async def add(data: AddItem, db: Db, user: Owner, clock: Now, settings: AppSetti
         data.address_id,
         clock,
         settings.delivery_speed_kmph,
+        data.constraints,
     )
 
 
@@ -65,6 +71,7 @@ async def set_quantity(
         data.address_id,
         clock,
         settings.delivery_speed_kmph,
+        data.constraints,
     )
 
 
@@ -86,7 +93,7 @@ async def replace(
 ) -> CartView:
     operation = CartOperation(item_id=item_id, dish_id=data.dish_id, quantity=data.quantity)
     return await carts.edit_cart(
-        db, user, operation, data.address_id, clock, settings.delivery_speed_kmph
+        db, user, operation, data.address_id, clock, settings.delivery_speed_kmph, data.constraints
     )
 
 
@@ -99,19 +106,54 @@ async def clear(db: Db, user: Owner, clock: Now, settings: AppSettings) -> CartV
 
 @router.post("/orders/preview")
 async def preview(
-    db: Db, user: Owner, clock: Now, settings: AppSettings, data: Destination | None = None
+    db: Db, user: Owner, clock: Now, settings: AppSettings, data: CartRequest | None = None
 ) -> OrderPreview:
     return await checkout.preview_order(
-        db, user, data.address_id if data else None, clock, settings
+        db,
+        user,
+        data.address_id if data else None,
+        clock,
+        settings,
+        data.constraints if data else None,
+    )
+
+
+@router.post("/cart/approve-budget")
+async def approve_budget(
+    data: BudgetRevisionRequest, db: Db, user: CookieMutation, clock: Now, settings: AppSettings
+) -> CartView:
+    return await carts.revise_budget(db, user, data, clock, settings.delivery_speed_kmph)
+
+
+@router.patch("/cart/constraints")
+async def constrain(
+    data: CartRequest, db: Db, user: Owner, clock: Now, settings: AppSettings
+) -> CartView:
+    return await carts.constrain_cart(
+        db,
+        user,
+        data.constraints or RequestConstraints(),
+        data.address_id,
+        clock,
+        settings.delivery_speed_kmph,
+    )
+
+
+@router.post("/orders/confirm")
+async def confirm(
+    data: HighValueRequest, db: Db, user: Owner, clock: Now, settings: AppSettings
+) -> HighValueWarning:
+    return await checkout.confirm_initial(
+        db, user, data.confirmation_id, data.expected_total_paise, clock, settings
     )
 
 
 @router.post("/orders/confirm-high-value")
 async def approve(
-    data: HighValueRequest, db: Db, user: Owner, clock: Now, settings: AppSettings
+    data: HighValueApprovalRequest, db: Db, user: Owner, clock: Now, settings: AppSettings
 ) -> HighValueApproval:
     return await checkout.approve_high_value(
-        db, user, data.confirmation_id, data.expected_total_paise, clock, settings
+        db, user, data.confirmation_id, data.expected_total_paise, data.warning_id, clock, settings
     )
 
 

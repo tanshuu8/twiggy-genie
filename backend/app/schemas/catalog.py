@@ -31,6 +31,8 @@ class CatalogQuery(CatalogLocation):
     exclude_allergens: list[str] = Field(default_factory=list, max_length=30)
     min_price: Rupees | None = None
     max_price: Rupees | None = None
+    max_price_paise: int | None = Field(default=None, ge=0, le=999_999_999_999)
+    price_comparison: Literal["under", "up_to"] = "up_to"
     min_rating: Decimal | None = Field(default=None, ge=0, le=5, allow_inf_nan=False)
     min_spice: int | None = Field(default=None, ge=0, le=5)
     max_spice: int | None = Field(default=None, ge=0, le=5)

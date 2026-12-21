@@ -16,6 +16,7 @@ from app.core.config import Settings
 from app.main import create_app
 from app.models.catalog import Dish
 from app.models.commerce import Cart, Order, OrderConfirmation, OrderEvent, OrderItem
+from app.models.identity import utc_now
 from app.services import checkout
 from app.services.accounts import token_digest
 from app.services.catalog_rules import LOCAL_ZONE
@@ -81,6 +82,10 @@ async def commerce(identity_db: AsyncEngine) -> AsyncIterator[tuple[httpx.AsyncC
                     dish("D9613", veg_type="egg", jain_friendly=False, allergens=["egg"]),
                     dish("D9614", allergens=["peanut"]),
                     dish("D9615", allergens=None),
+                    dish("D9616", jain_friendly=False),
+                    dish("D9617", veg_type="nonveg", jain_friendly=False),
+                    dish("D9618", allergens=["dairy"]),
+                    dish("D9619", price=2000),
                     dish("D9621", "R962"),
                     dish("D9631", "R963"),
                 ],
@@ -92,11 +97,14 @@ async def commerce(identity_db: AsyncEngine) -> AsyncIterator[tuple[httpx.AsyncC
         postgres_password=None,
         redis_url=None,
         elasticsearch_url=None,
+        auth_signup_rate_limit=120,
+        auth_eval_rate_limit=1000,
         order_simulator_enabled=False,
     )
     app = create_app(settings)
     timeline = Timeline()
     app.dependency_overrides[commerce_clock] = lambda: timeline.now
+    app.dependency_overrides[utc_now] = timeline.now
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as api,
@@ -110,12 +118,14 @@ async def identity(
     *,
     budget: int = 4000,
     allergens: list[str] | None = None,
+    diet: str = "veg",
+    city: str = "Hyderabad",
 ) -> dict[str, str]:
     response = await api.post(
         "/api/eval/token",
         json={
-            "diet": "veg",
-            "city": "Hyderabad",
+            "diet": diet,
+            "city": city,
             "allergens": allergens or [],
             "budget": budget,
         },
@@ -251,9 +261,9 @@ async def test_invalid_quantity_and_client_overrides(commerce: tuple, data: dict
     ("dish_id", "code"),
     [
         ("D9631", "restaurant_unavailable"),
-        ("D9613", "dish_ineligible"),
-        ("D9614", "dish_ineligible"),
-        ("D9615", "dish_ineligible"),
+        ("D9613", "diet_violation"),
+        ("D9614", "allergen_conflict"),
+        ("D9615", "allergen_information_unknown"),
     ],
 )
 async def test_closed_diet_and_allergen_rejection(commerce: tuple, dish_id: str, code: str) -> None:
@@ -283,6 +293,9 @@ async def test_exact_high_value_boundary_and_separate_approval(
             "code"
         ] == "additional_approval_required"
         assert (await place(api, auth, quote, approved=True)).status_code == 422
+        initial = await api.post("/api/orders/confirm", headers=auth, json=approval_body)
+        assert initial.json()["state"] == "awaiting_high_value_approval"
+        approval_body["warning_id"] = initial.json()["warning_id"]
         assert (
             await api.post(
                 "/api/orders/confirm-high-value",
@@ -309,13 +322,14 @@ async def test_budget_revision_requires_fresh_preview_and_csrf(commerce: tuple) 
     api, _ = commerce
     auth, _ = await browser(api, budget=600)
     assert (await api.post("/api/cart/items", json={"dish_id": "D9611"})).status_code == 403
-    await add(api, auth, 2)
+    cart = await add(api, auth)
     quote = await preview(api, auth)
-    assert quote["budget"]["status"] == "over_budget"
-    response = await place(api, auth, quote)
+    path = f"/api/cart/items/{cart['items'][0]['id']}"
+    response = await api.patch(path, headers=auth, json={"quantity": 2})
     assert response.status_code == 409 and response.json()["error"]["code"] == "budget_exceeded"
     assert (await api.patch("/api/profile", headers=auth, json={"budget": 1100})).status_code == 200
     assert (await place(api, auth, quote)).json()["error"]["code"] == "confirmation_stale"
+    assert (await api.patch(path, headers=auth, json={"quantity": 2})).status_code == 200
     assert (await place(api, auth, await preview(api, auth))).status_code == 201
 
 
@@ -455,7 +469,7 @@ async def test_dietary_profile_change_blocks_checkout(commerce: tuple) -> None:
         await api.patch("/api/profile", headers=auth, json={"allergens": ["peanuts"]})
     ).status_code == 200
     response = await place(api, auth, quote)
-    assert response.status_code == 409 and response.json()["error"]["code"] == "dish_ineligible"
+    assert response.status_code == 409 and response.json()["error"]["code"] == "confirmation_stale"
 
 
 async def test_complete_persistent_timeline_and_recovery(

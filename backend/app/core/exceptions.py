@@ -13,9 +13,19 @@ from app.schemas.catalog import CatalogQuery
 class CommerceError(HTTPException):
     """An HTTP error with a fixed, client-safe commerce message."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        message: str,
+        *,
+        required_action: str | None = None,
+        details: Mapping[str, int | str | None] | None = None,
+    ) -> None:
         super().__init__(status, detail=message)
         self.code = code
+        self.required_action = required_action
+        self.details = details
 
 
 def error_response(
@@ -24,6 +34,9 @@ def error_response(
     code: str,
     message: str,
     headers: Mapping[str, str] | None = None,
+    *,
+    required_action: str | None = None,
+    details: Mapping[str, int | str | None] | None = None,
 ) -> JSONResponse:
     return JSONResponse(
         status_code=status,
@@ -33,6 +46,8 @@ def error_response(
                 "code": code,
                 "message": message,
                 "request_id": request.state.request_id,
+                **({"required_action": required_action} if required_action else {}),
+                **({"details": dict(details)} if details else {}),
             }
         },
     )
@@ -40,7 +55,14 @@ def error_response(
 
 async def http_error(request: Request, exc: HTTPException) -> JSONResponse:
     if isinstance(exc, CommerceError):
-        return error_response(request, exc.status_code, exc.code, exc.detail)
+        return error_response(
+            request,
+            exc.status_code,
+            exc.code,
+            exc.detail,
+            required_action=exc.required_action,
+            details=exc.details,
+        )
     try:
         status = HTTPStatus(exc.status_code)
         return error_response(

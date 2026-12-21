@@ -98,7 +98,8 @@ Requests may be anonymous. A browser session cookie or a valid `Authorization: B
 | `q`, `city`, `cuisine` | Case-insensitive text containment in names, canonical city or alias, and canonical cuisine. |
 | `diet`, `veg`, `jain_friendly` | Diet accepts `veg`, `jain`, `eggetarian`, or `nonveg`. `veg=true` selects vegetarian, while `veg=false` selects egg and nonvegetarian records. Jain requires vegetarian and the explicit flag. |
 | `exclude_allergens` | Repeated or comma-separated names, normalized with the profile rules. Missing declaration metadata or an exclusion outside the catalogue vocabulary produces no eligible match for that dish. An empty declared list makes no ingredient or cross-contact assurance. |
-| `min_price`, `max_price` | Inclusive rupee limits with up to two decimal places. Responses include a decimal string in rupees and integer paise on dishes. |
+| `min_price`, `max_price` | Unit-price limits in rupees with up to two decimal places. Responses include a decimal string in rupees and integer paise on dishes. |
+| `max_price_paise`, `price_comparison` | Additional unit-price cap in integer paise. For both maximum parameters, `under` is exclusive and `up_to` is inclusive by default. |
 | `min_rating`, `min_spice`, `max_spice` | Inclusive cutoffs. Rating uses restaurant ratings for restaurant discovery and dish ratings for menus and dish discovery. Spice accepts observed levels 0–5. |
 | `open_now` | True selects currently open venues. False selects non-orderable venues, including unknown hours. Omission returns either. |
 | `address_id`, `max_eta_minutes` | Select an address owned by the authenticated caller or use the default. Maximum ETA is inclusive and requires an open restaurant and a known estimate. Details accept `address_id` only. |
@@ -110,7 +111,7 @@ For example, use `/api/dishes?diet=veg&max_price=299.99&sort_by=price_asc` to br
 
 **ETA** uses unrounded Haversine distance from the restaurant to a usable same-city address, then rounds up `distance_km / delivery_speed_kmph × 60` for travel and adds the matching dish's preparation time. The default speed is 20 km/h because the release supplies no routing speed. Response fields are `distance_km`, `preparation_minutes`, `travel_minutes`, and `eta_minutes`. Distance is displayed to three decimals. Closed venues and unavailable locations have no ETA. The estimate does not establish road routing, stock, or a delivery guarantee.
 
-## Phase 4 cart and orders
+## Cart, orders, and guardrails
 
 Every route requires an authenticated identity. Browser writes require the session's CSRF header. An explicitly supplied evaluation or MCP bearer credential uses the same owner-scoped services. Commerce responses are private and have `Cache-Control: no-store`.
 
@@ -122,8 +123,11 @@ Every route requires an authenticated identity. Browser writes require the sessi
 | `DELETE /api/cart/items/{item_id}` | Remove the owned line. |
 | `POST /api/cart/items/{item_id}/replace` | Atomically replace the owned line with `dish_id`. Optional `quantity` defaults to the old line's quantity. A replacement already in the cart receives the incoming quantity. |
 | `DELETE /api/cart` | Explicitly clear the active cart. |
+| `PATCH /api/cart/constraints` | Persist narrower temporary diet, allergen, order-total, or unit-price limits. |
+| `POST /api/cart/approve-budget` | Approve a cart-specific order cap using a browser session and CSRF. Requires `cart_version`, `expected_total_paise`, and `approved_limit`. |
 | `POST /api/orders/preview` | Return a quote and an expiring one-time `confirmation_id`. Request body may contain `address_id`. |
-| `POST /api/orders/confirm-high-value` | Separately approve the displayed total using `confirmation_id` and `expected_total_paise`. Returns a one-time `approval_id`. |
+| `POST /api/orders/confirm` | Record initial approval above ₹2,000 using `confirmation_id` and `expected_total_paise`. Returns a high-value warning and `warning_id`. |
+| `POST /api/orders/confirm-high-value` | Approve the warning using `confirmation_id`, `expected_total_paise`, and `warning_id`. Returns a one-time `approval_id`. |
 | `POST /api/orders` | Place using `confirmation_id` and, for a high-value order, the matching `approval_id`. |
 | `GET /api/orders` | Paginated owned history. Page starts at 1 and page size is at most 100. |
 | `GET /api/orders/{order_id}` | Read an owned order's confirmed item, price and address snapshots. |
@@ -132,19 +136,19 @@ Every route requires an authenticated identity. Browser writes require the sessi
 
 Item operations use cart-line UUIDs returned by the API. Add, quantity update, and replacement accept an optional owned `address_id`, with the default address or profile city used for unaddressed cart operations. Checkout requires an owned same-city delivery address. A cart contains dishes from one restaurant. Adding across restaurants gives a conflict. Replacing the sole remaining line can switch restaurants because the caller explicitly replaced it. A failed operation leaves the cart unchanged, while every successful edit advances its version and invalidates previous previews.
 
-Totals use authoritative prices and integer paise. The archive provides no delivery fee, tax, or additional charge rules, so delivery and additional charges are zero. A configured profile budget is a hard ceiling. Browser users can explicitly revise it through `PATCH /api/profile` and request a new preview. Bearer identities cannot override their budgets in a cart or checkout request. Cart ETA adds straight-line travel time to the slowest item preparation time, assuming parallel preparation. When an otherwise usable owned address lacks coordinates, ETA is null.
+Totals use authoritative prices and integer paise. Delivery and additional charges are zero in the simulator. Cart edits and preview accept a `constraints` object with optional `diet`, `exclude_allergens`, `order_budget`, and `item_budget`. These combine with saved restrictions and persist for the cart. A spending limit contains `limit_paise` and an optional `comparison` of `under` or `up_to` (default). Order limits apply to the complete payable amount. Item limits apply per unit. A CSRF-protected browser approval can revise the order cap without changing the profile. It invalidates prior previews. Cart ETA adds straight-line travel time to the slowest item preparation time, assuming parallel preparation. When an otherwise usable owned address lacks coordinates, ETA is null.
 
 ### Explicit confirmation
 
-1. Call `POST /api/orders/preview` and show the user the dishes, quantities, address, total, and expiry. The preview response reports whether the budget is exceeded and whether separate approval is required. The default lifetime is five minutes.
-2. Genie or an external MCP client must wait for an explicit human action on the displayed quote before placing it. Strictly above ₹2,000, show a separate high-value approval step. Submit the displayed total in paise to `/api/orders/confirm-high-value` only after that step. This returns a receipt tied to the same quote. Exactly ₹2,000 requires only the ordinary confirmation.
+1. Call `POST /api/orders/preview` and show the user the dishes, quantities, address, total, and expiry. Invalid or over-budget carts receive an actionable error. The default confirmation lifetime is five minutes.
+2. Obtain the user's initial approval of the displayed quote. Above ₹2,000, call `/api/orders/confirm` with that quote and its total, then display the returned warning. Obtain a separate approval from the user before sending the returned `warning_id` to `/api/orders/confirm-high-value`. Exactly ₹2,000 requires only ordinary confirmation.
 3. Pass the one-time confirmation ID and any required approval ID to `POST /api/orders`. IDs are opaque and stored as digests. A boolean cannot substitute for either credential. The server verifies the authenticated owner and both credentials, rechecks the order terms, consumes the confirmation, writes the order and event, and clears the cart in one transaction. HTTP authentication alone cannot tell whether a human or an agent initiated a request, so tool clients must enforce the human interaction before sending it.
 
 ```json
 {"confirmation_id":"<one-time confirmation>","approval_id":"<separate high-value receipt when required>"}
 ```
 
-An unknown or cross-user resource returns 404. Expired, stale, or consumed confirmations, an over-budget cart, a restaurant closure, and missing high-value approval return a structured conflict. Review the updated quote and obtain fresh consent rather than retrying a stale preview. Future MCP `preview_order` and `place_order` tools can call the same service methods and must observe the same authorization boundaries.
+An unknown or cross-user resource returns 404. Expired, stale, or consumed confirmations, an over-budget cart, a restaurant closure, and missing high-value approval return a structured conflict. Policy errors can include `required_action` and `details`, such as the applicable spending limit and excess in paise. Review a fresh quote and obtain fresh consent after a stale preview. Future MCP `preview_order` and `place_order` tools will use the shared services and the same authorization boundaries. [Guardrails](GUARDRAILS.md)
 
 ### Tracking and cancellation
 

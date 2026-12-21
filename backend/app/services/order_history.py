@@ -7,6 +7,8 @@ from starlette.exceptions import HTTPException
 
 from app.core.exceptions import CommerceError
 from app.core.identity import UserContext
+from app.guardrails.context import SpendingLimit
+from app.guardrails.untrusted_content import display_text
 from app.models.commerce import Order, OrderEvent, OrderItem, OrderStatus
 from app.schemas.catalog import Page
 from app.schemas.commerce import (
@@ -24,12 +26,24 @@ from app.services.order_simulator import advance_order
 
 
 def order_view(order: Order, items: list[OrderItem]) -> OrderView:
-    _, budget = summarize_price(order.total_paise, order.budget_paise)
+    limit = (
+        SpendingLimit.model_validate(
+            {
+                "limit_paise": order.budget_paise,
+                "comparison": order.budget_comparison or "up_to",
+            }
+        )
+        if order.budget_paise is not None
+        else None
+    )
+    _, budget = summarize_price(order.total_paise, limit)
     return OrderView(
         id=order.id,
         status=order.status,
         placed_at=order.placed_at,
-        restaurant=RestaurantSummary(id=order.restaurant_id, name=order.restaurant_name),
+        restaurant=RestaurantSummary(
+            id=order.restaurant_id, name=display_text(order.restaurant_name)
+        ),
         delivery_address=DeliveryAddress.model_validate(order.delivery_address),
         pricing=Pricing(
             subtotal_paise=order.subtotal_paise,
@@ -44,7 +58,7 @@ def order_view(order: Order, items: list[OrderItem]) -> OrderView:
             CommerceLine(
                 id=item.id,
                 dish_id=item.dish_id,
-                name=item.name,
+                name=display_text(item.name),
                 quantity=item.quantity,
                 unit_price_paise=item.unit_price_paise,
                 line_total_paise=item.unit_price_paise * item.quantity,

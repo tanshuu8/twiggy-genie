@@ -40,3 +40,7 @@ Database constraints enforce stable invariants. The importer checks release-spec
 | `order_events` | Order FK, generated cursor ID, effective and recorded timestamps, unique order/status pair. |
 
 The release contains no orders to import. Phase 4 creates order histories from explicit checkout requests. Orders retain their owning account for history, so evaluation-account cleanup must keep accounts with retained orders.
+
+## Phase 5 policy persistence
+
+Migration `20261221_guardrails` adds per-cart constraints and a browser-approved budget revision, and records the initial high-value approval and warning digest. Existing active previews are invalidated because the bound quote format changed. Order history stores the original strict or inclusive budget comparison with the immutable snapshot. Dish availability defaults to available for existing data. PostgreSQL triggers version changes to dish prices, diet and allergen data, and restaurant or dish availability, so a reverted change cannot revive a preview.

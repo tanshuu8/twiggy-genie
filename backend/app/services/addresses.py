@@ -5,7 +5,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
 
 from app.core.identity import UserContext
-from app.models.identity import Address
+from app.guardrails.confirmation import invalidate_user_previews
+from app.models.identity import Address, utc_now
 from app.schemas.identity import AddressCreate, AddressUpdate
 from app.services.profiles import lock_user
 
@@ -41,6 +42,7 @@ async def clear_default(db: AsyncSession, user_id: UUID) -> None:
         .where(Address.user_id == user_id, Address.is_default)
         .values(is_default=False)
     )
+    await invalidate_user_previews(db, user_id, utc_now(), default_only=True)
 
 
 async def create_address(db: AsyncSession, context: UserContext, data: AddressCreate) -> Address:

@@ -50,3 +50,12 @@ Codex implemented the cart, checkout, order history, cancellation, and persisten
 - All 104 backend tests passed, including 27 new tests. Coverage exercised rollback, concurrent checkout with the same confirmation, snapshot immutability, the exact ₹2,000 boundary, the separate high-value receipt, cancellation boundaries, and restart recovery from the persisted schedule.
 - A fresh local evaluation identity added two Mysore Masala Dosas (`D0827`) from Chaat Darbar 34. Its quote total was 36,800 paise with a 30-minute ETA. The API rejected an invalid confirmation, placed one order, rejected replay, and recorded `PLACED` followed by `ACCEPTED` through the running worker. A separate order recorded `PLACED` then `CANCELLED`.
 - Ruff and both Compose configurations passed. Only the backend was rebuilt. The demonstration orders are local simulated records, and no payment or external dispatch was attempted.
+
+## Phase 5 commerce guardrails
+
+Codex verified the Phase 4 cart, checkout, confirmation, order history, cancellation, and simulator services before sharing their policy predicates with discovery. It added persistent request constraints, scoped browser budget approvals, an explicit initial confirmation and warning for high-value orders, allowlisted catalogue projections, and structured policy events. It used local PostgreSQL, Alembic, Ruff, and pytest.
+
+- The focused PostgreSQL suite passed all 67 cases, including the eight flagged official catalogue records. The raw archive stayed local. The availability cases rejected closed-hour orders, and the address and confirmation cases preserved server-controlled checkout terms.
+- The full backend suite passed all 171 tests. Ruff lint and formatting checks passed.
+- Tests exercised inclusive and strict paise limits, failed edits leaving cart state unchanged, stale quotes after reverted price or opening-state changes, owner-lock races, and warning or approval replay prevention.
+- Migration `20261221_guardrails` passed an isolated upgrade, downgrade, re-upgrade, and two Alembic consistency checks. A Phase 4 fixture record remained present through the round trip. The development database was outside this migration run.

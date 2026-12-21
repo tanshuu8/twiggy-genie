@@ -10,6 +10,8 @@ from sqlalchemy import (
     SmallInteger,
     String,
     false,
+    text,
+    true,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -54,6 +56,7 @@ class Restaurant(Base):
     source_is_open: Mapped[bool]
     opens_at: Mapped[time | None]
     closes_at: Mapped[time | None]
+    policy_version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     source: Mapped[str | None] = mapped_column(String(40))
 
 
@@ -80,6 +83,8 @@ class Dish(Base):
     prep_minutes: Mapped[int] = mapped_column(SmallInteger)
     rating: Mapped[Decimal] = mapped_column(Numeric(3, 2))
     allergen_metadata_known: Mapped[bool] = mapped_column(server_default=false())
+    is_available: Mapped[bool] = mapped_column(server_default=true())
+    policy_version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
     source: Mapped[str | None] = mapped_column(String(40))
 
 

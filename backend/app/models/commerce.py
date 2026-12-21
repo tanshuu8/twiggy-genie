@@ -46,6 +46,8 @@ class Cart(Timestamps, Base):
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True)
     restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"))
     version: Mapped[int] = mapped_column(BigInteger, server_default=text("0"))
+    policy_constraints: Mapped[dict] = mapped_column(JSONB, server_default=text("'{}'::jsonb"))
+    budget_revision: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
 
 
 class CartItem(Base):
@@ -74,6 +76,11 @@ class OrderConfirmation(Base):
             name="ck_order_confirmations_approval",
         ),
         CheckConstraint("cart_version >= 0", name="ck_order_confirmations_version"),
+        CheckConstraint(
+            "(warning_digest IS NULL) = (initial_confirmed_at IS NULL) "
+            "AND (warning_digest IS NULL OR octet_length(warning_digest) = 32)",
+            name="ck_order_confirmations_warning",
+        ),
         Index(
             "ix_order_confirmations_active_cart",
             "cart_id",
@@ -92,6 +99,8 @@ class OrderConfirmation(Base):
     approval_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    initial_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    warning_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -115,6 +124,12 @@ class Order(Timestamps, Base):
         CheckConstraint("eta_minutes >= 0", name="ck_orders_eta"),
         CheckConstraint(
             "budget_paise IS NULL OR total_paise <= budget_paise", name="ck_orders_budget"
+        ),
+        CheckConstraint(
+            "budget_comparison IS NULL OR (budget_paise IS NOT NULL AND "
+            "(budget_comparison = 'up_to' OR "
+            "(budget_comparison = 'under' AND total_paise < budget_paise)))",
+            name="ck_orders_budget_comparison",
         ),
         CheckConstraint(
             "cardinality(simulation_offsets) = 4 AND array_lower(simulation_offsets, 1) = 1 "
@@ -146,6 +161,7 @@ class Order(Timestamps, Base):
     additional_paise: Mapped[int] = mapped_column(BigInteger)
     total_paise: Mapped[int] = mapped_column(BigInteger)
     budget_paise: Mapped[int | None] = mapped_column(BigInteger)
+    budget_comparison: Mapped[str | None] = mapped_column(String(5))
     currency: Mapped[str] = mapped_column(String(3), server_default=text("'INR'"))
     eta_minutes: Mapped[int | None]
     status: Mapped[str] = mapped_column(String(20))
