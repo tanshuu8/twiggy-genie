@@ -47,7 +47,9 @@ async def test_liveness_and_correlation_id(client: httpx.AsyncClient) -> None:
 async def test_missing_infrastructure(client: httpx.AsyncClient) -> None:
     response = await client.get("/api/ready")
     assert response.status_code == 503
-    assert response.json() == {
+    body = response.json()
+    assert body.pop("search")["mode"] == "postgres"
+    assert body == {
         "status": "not_ready",
         "dependencies": {
             "postgresql": "not_configured",
@@ -100,7 +102,9 @@ async def test_postgres_ready_with_independent_optional_checks(
         response = await test_client.get("/api/ready")
 
     assert response.status_code == 200
-    assert response.json() == {
+    body = response.json()
+    assert body.pop("search")["semantic"] == "disabled"
+    assert body == {
         "status": expected_status,
         "dependencies": {
             "postgresql": "available",

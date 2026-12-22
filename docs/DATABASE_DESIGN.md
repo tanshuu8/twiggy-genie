@@ -44,3 +44,7 @@ The release contains no orders to import. Phase 4 creates order histories from e
 ## Phase 5 policy persistence
 
 Migration `20261221_guardrails` adds per-cart constraints and a browser-approved budget revision, and records the initial high-value approval and warning digest. Existing active previews are invalidated because the bound quote format changed. Order history stores the original strict or inclusive budget comparison with the immutable snapshot. Dish availability defaults to available for existing data. PostgreSQL triggers version changes to dish prices, diet and allergen data, and restaurant or dish availability, so a reverted change cannot revive a preview.
+
+## Phase 7 embeddings
+
+Migration `20261221_search` adds a `dish_embeddings` table with a 384-dimensional pgvector column, model and revision composite key, source passage hash and timestamps. The dish FK cascades on deletion. The source catalogue and user or order tables remain authoritative. Exact cosine distances are calculated over current compatible vectors. The table has no approximate vector index at the official catalogue size. [Search design](SEARCH_DESIGN.md)

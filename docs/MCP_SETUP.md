@@ -66,7 +66,7 @@ Client-specific configuration keys vary. This server accepts directly issued bea
 
 ## Tool schemas
 
-Retrieve definitive input and output JSON schemas using `tools/list`. All 16 tools have typed structured results and a standard text fallback. Read-only operations carry read-only annotations, and mutations carry write annotations. The annotations guide clients; the backend enforces ownership and guardrails.
+Retrieve definitive input and output JSON schemas using `tools/list`. The 19 tools have typed structured results and a standard text fallback. Read-only operations carry read-only annotations, and mutations carry write annotations. The backend enforces ownership and guardrails. Phase 7 integrates hybrid retrieval and recommendation tools. [Search design](SEARCH_DESIGN.md)
 
 | Mandatory tool | Required input and relevant optional arguments | Result |
 | --- | --- | --- |
@@ -89,6 +89,9 @@ Retrieve definitive input and output JSON schemas using `tools/list`. All 16 too
 | `get_order_history` | Optional page and page_size |
 | `confirm_order` | confirmation_id, expected_total_paise |
 | `confirm_high_value` | confirmation_id, expected_total_paise, warning_id |
+| `get_recommendations` | Optional catalogue filters and kind (`contextual` or `cart_addition`) |
+| `get_similar_dishes` | dish_id; optional catalogue filters |
+| `get_usual_order` | Optional catalogue filters |
 
 Profile restrictions always apply. The optional constraints object narrows a cart's diet, excluded allergens, order budget or item budget. Limits use integer paise and `under` or `up_to` comparisons. Discovery filters use rupees for min_price/max_price or paise for max_price_paise. A caller must pass the requested temporary restrictions when editing the cart or use set_cart_constraints, since a discovery query is a read operation. Use IDs returned by the service. Catalogue names are display-only and descriptions are excluded; the nested operational projections contain structured fields used for reasoning.
 

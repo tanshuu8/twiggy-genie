@@ -69,3 +69,12 @@ Codex implemented authenticated Streamable HTTP on the official maintained Pytho
 - The official Python client negotiated protocol 2025-11-25, selected dish D0827 from R034 at ₹184 with a 30-minute ETA, placed one simulated order, rejected invalid confirmation and replay, tracked it and cancelled it.
 - Inspector CLI 2.20.0 executed tools/list and view_cart successfully with bearer authentication. All 16 tools advertised both schemas. Its temporary credential configuration was removed.
 - The complete backend suite passed all 186 tests. Ruff lint, formatting, Alembic consistency, Compose configuration and the uv lockfile checks passed.
+
+## Phase 7 hybrid search and recommendations
+
+Codex implemented lexical retrieval, local CPU embeddings and pgvector retrieval, Reciprocal Rank Fusion, bounded Redis caching, and personalized recommendations using the existing guardrails. It reused the local PostgreSQL, Elasticsearch and Redis services. It consulted the official Elasticsearch client, pgvector, uv and E5 documentation. No paid API calls were used.
+
+- Elasticsearch indexed 120 restaurants and 3,000 dishes. A repeat run verified counts and skipped the unchanged indexes. The additive vector migration passed isolated upgrade, downgrade and re-upgrade and was applied to the development database.
+- Live REST and official MCP client checks returned matched dishes and recommendations for an isolated Hyderabad evaluation identity. All 19 tools exposed input and output schemas. The complete backend suite passed 209 tests, including isolated dependency-failure, repeat indexing, private history and collaborative-support checks.
+- The independently reviewed 14-case fixture measured PostgreSQL, Elasticsearch, genuine E5 semantic search and hybrid search with zero constraint violations. Hybrid matched semantic Precision@5 of 0.9455 and returned empty results in all three no-result cases. Benchmark methodology and results are recorded in `docs/SEARCH_BENCHMARKS.md`.
+- Genuine multilingual E5-small embeddings were generated on CPU for all 3,000 dishes. The model weights matched the upstream SHA-256. Persisted vectors were verified for dimensions, unit norm and source hashes. An incremental repeat regenerated zero rows.

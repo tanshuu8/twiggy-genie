@@ -36,7 +36,8 @@ flowchart LR
 | `guardrails` | Deterministic eligibility, spending and confirmation policies, structured decisions, and catalogue data projections. |
 | `mcp_server` | Official FastMCP Streamable HTTP transport, bearer authentication, typed tools and execution logging. |
 | `agent`, `llm` | Planned conversation state machine and provider adapter. |
-| `search`, `recommendations`, `voice`, `workers` | Planned retrieval, user-aware ranking, speech integration, and background tasks. |
+| `search`, `recommendations` | Optional retrieval, fusion, contextual and user-aware recommendations. |
+| `voice`, `workers` | Planned speech integration and additional background tasks. |
 | `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
 
 ## Request flow
@@ -65,11 +66,11 @@ Orders store simulation offsets and their next due time. Workers lock due orders
 
 Text and speech will share a user-scoped conversation ID and PostgreSQL checkpoints. Speech-to-text will produce a user turn, and text-to-speech will render the assistant response. LangGraph will use structured outputs and provider-native tool calling through a provider-independent model interface. Gemini is the initial planned provider.
 
-## Guardrails and planned search
+## Guardrails and search
 
 Phase 5 shares dietary and allergen predicates across discovery, cart edits, and checkout. A cart persists narrowed request constraints and an optional browser-approved budget revision. A high-value warning has a distinct server-issued receipt and precedes the second approval. Operational catalogue projections expose structured fields, and raw descriptions remain confined to the local archive. See [commerce guardrails](docs/GUARDRAILS.md) and [security analysis](docs/SECURITY_ANALYSIS.md).
 
-Elasticsearch will provide lexical search. PostgreSQL and pgvector will support vector retrieval and authoritative commerce data. A shared retrieval layer will fuse results, apply deterministic eligibility and personalization, and handle optional search outages using available data. The v1 release contains catalogue ratings and no order history. Start with content-based recommendations and exact vector search at this catalogue size, then reevaluate with measured relevance and latency. See the [search design](docs/SEARCH_DESIGN.md) and [evaluation intent analysis](docs/INTENT_ANALYSIS.md).
+Phase 7 adds Elasticsearch lexical search, exact pgvector retrieval with optional local CPU embeddings, rank fusion and bounded caching. PostgreSQL eligibility scopes candidate retrieval and is reapplied during hydration. Recommendations use reviewed catalogue attributes, contextual meal periods, the authenticated user's delivered history, and minimum-support co-occurrences. Optional service outages retain SQL search and commerce. See [search design](docs/SEARCH_DESIGN.md) and [recommendations](docs/RECOMMENDATIONS.md).
 
 ## Trade-offs
 

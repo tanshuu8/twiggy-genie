@@ -1,29 +1,52 @@
-# Search and recommendation proposal
+# Hybrid catalogue search
 
-PostgreSQL owns catalogue truth. Search projections optimize candidate discovery. Filter by city, stable IDs when supplied, diet, declared allergens, availability, and defensible price and delivery bounds before presenting results. Repeat constraints against PostgreSQL after retrieval and at checkout, because an index can be delayed. Use city-scoped PostgreSQL menu and name lookup when Elasticsearch is unavailable.
+PostgreSQL owns the catalogue. The shared catalogue query builds a dish-level eligible set using the current profile, exact diet and allergen predicates, city, availability, rating, price, budget, spice and estimated delivery time. Lexical or vector candidates are admitted only by authoritative dish ID. The final SQL query reapplies those predicates during hydration and pagination, and checkout revalidates under its existing locks.
 
-## Elasticsearch mapping
+## Lexical retrieval
 
-Use a versioned alias with explicit strict mappings. Maintain a restaurant index for browsing and a dish index carrying a small restaurant projection for filtered candidate retrieval. Project changes from the database and rebuild the index from PostgreSQL when scoring or analyzers change.
+The installed Elasticsearch service is 8.19.26. The backend uses the official async Python client 8.19.3. `scripts.index_search` builds strict versioned restaurant and dish indexes and atomically switches aliases after bulk indexing and count verification. A digest of the projected records and mapping version makes repeat runs idempotent. Rebuilds reflect removed and changed records. Previous physical versions remain available for manual rollback and can be removed after reviewing aliases. PostgreSQL serializes rebuild invocations with an advisory transaction lock.
 
-| Field group | Mapping and use |
+The dish projection carries stable IDs, display names, city, cuisine, diet, Jain flag, declared allergens, spice, integer price, rating, preparation time and dish availability. Raw restaurant and dish descriptions remain local. Exact normalized keywords and boosted phrase matches precede standard BM25 match and prefix queries. Fuzziness uses a length threshold and a required prefix. Safety fields use exact filters. Reviewed spelling aliases include biriyani/biryani, panner/paneer, chiken/chicken and dosai/dosa. Elasticsearch receives eligible IDs as an exact filter when public candidates need expansion. [Elasticsearch Python client](https://www.elastic.co/docs/reference/elasticsearch/clients/python)
+
+Run from the backend directory with PostgreSQL and Elasticsearch configured.
+
+```powershell
+uv run --no-sync python -m scripts.index_search
+```
+
+## Semantic retrieval
+
+The optional CPU-only provider uses Sentence Transformers and `intfloat/multilingual-e5-small`, pinned to revision `614241f622f53c4eeff9890bdc4f31cfecc418b3`. It produces 384-dimensional unit-normalized vectors using query and passage prefixes. It initializes lazily, reuses a loaded model, limits CPU concurrency, and runs inference away from the event loop. Request timeouts retain the worker slot until inference finishes.
+
+The passage template uses a reviewed set of actual base food names, canonical cuisine, dish diet, Jain eligibility and structured spice. An unreviewed name contributes only structured fields until the vocabulary is reviewed. Raw descriptions and arbitrary name instructions are excluded. No ingredients, nutrients or cross-contact assurances are inferred.
+
+Migration `20261221_search` stores vectors in `dish_embeddings`, keyed by dish, model and revision. SHA-256 of the versioned passage detects stale content. Generation deduplicates identical passages, batches inference, upserts changed vectors, and checks counts, hashes and dimensions. Foreign keys remove deleted dishes' vectors. Queries use exact cosine distance on compatible current hashes. The release contains 3,000 dishes, so there is no HNSW index. [E5 model card](https://huggingface.co/intfloat/multilingual-e5-small), [pgvector Python integration](https://github.com/pgvector/pgvector-python)
+
+```powershell
+uv sync --extra semantic --locked --no-python-downloads
+uv run --no-sync python -m scripts.generate_embeddings --allow-download
+uv run --no-sync python -m scripts.generate_embeddings
+$env:SEARCH_EMBEDDINGS_ENABLED='true'
+```
+
+The optional dependencies resolve CPU PyTorch wheels on Windows and Linux using the official CPU index. Runtime query inference is local-only and reuses the cache. The default backend Docker image installs core dependencies. Use the optional extra in a native local backend or appropriately sized deployment image. The default cache is the ignored `.runtime/embedding-models` directory. The pinned safetensors file occupies 449 MiB and one observed CPU process used about 1.2 GiB during cold loading. Each model-enabled worker loads its own copy. The core backend defaults to lexical and SQL retrieval. Offline generation and benchmarking wait for cold loading to finish, while the live request path keeps its configured timeout.
+
+## Fusion and fallback
+
+Lexical and semantic retrieval run concurrently where configured. Reciprocal Rank Fusion uses one-based ranks and configurable k=60. Deduplication is by dish ID. Exact matches take precedence, with explicit profile cuisine preferences and ratings resolving ranking ties. Candidate windows are bounded by `SEARCH_CANDIDATE_LIMIT`; explicit catalogue sorts apply to the returned candidate set. Database substring matching over normalized names and cuisine supplies the PostgreSQL baseline. A standalone missing food name in hybrid mode does not automatically receive unrelated semantic alternatives.
+
+| Capabilities | Retrieval |
 | --- | --- |
-| `restaurant_id`, `dish_id`, `city_id`, `cuisine_id`, `diet_type`, `declared_allergens`, `currency` | `keyword` for exact filters, grouped values, and stable joins. |
-| `restaurant_name`, `dish_name` | Analyzed `text` for lexical relevance, plus normalized `keyword` subfields for exact and case-folded lookups. Add reviewed transliteration and spelling synonyms after measuring relevance. |
-| `jain_friendly`, `source_open`, `allergen_declaration_present` | `boolean`. Availability projections guide retrieval and expire, while commerce revalidates at read and write boundaries. |
-| `price_paise`, `spice_level`, `prep_minutes`, `rating`, `price_band` | `long` for money, integer for discrete attributes and scaled numeric rating. Apply filters or small ranking weights without promoting unaffordable or ineligible results. |
-| `restaurant_location` | `geo_point` for geographical candidate filters and distance sorting. A search distance remains separate from a travel ETA. |
+| Elasticsearch and compatible embeddings | Hybrid |
+| Elasticsearch only | Lexical with SQL matching |
+| Embeddings only | Semantic with SQL matching |
+| Both unavailable | PostgreSQL |
+| Redis unavailable | Uncached |
 
-Keep raw descriptive text and evaluation fields out of Elasticsearch. Use only approved text fields and structured catalogue attributes. [Elasticsearch field types](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/keyword)
+Redis stores bounded-TTL public lexical IDs and local query vectors only for reviewed food vocabulary. Keys are hashed and versioned. Personalized candidate sets, history, addresses and credentials are excluded. Optional service failures produce safe fallbacks. `/api/ready` reports search-specific lexical, semantic and cache states. A cold model is reported until successful inference and vector retrieval.
 
-## Embeddings and hybrid ranking
+## API and evaluation
 
-Generate future dish vectors from a documented template containing validated display names, cuisine, and approved descriptors. Store embedding model, version, content hash and vector dimensions with each vector projection keyed by stable ID. Choose dimensions with the selected model, and rebuild a separate version before switching active queries. Start with exact pgvector search over the eligible catalogue, since the release has 3,000 dishes total. Evaluate HNSW only when latency and recall justify it. Compare performance and recall with eligibility filters applied. No embeddings were generated in Phase 1. [pgvector indexing and filtering](https://github.com/pgvector/pgvector)
+`GET /api/search` returns dish search results and the observed retrieval mode. `GET /api/search/suggestions` uses lexical or SQL prefix-oriented retrieval. Both accept catalogue filters, including `q`, `search_mode`, `sort_by=relevance`, and pagination. Existing restaurant and menu routes and corresponding MCP tools share the pipeline.
 
-Retrieve lexical and vector candidates under the same eligibility rules, combine ranked lists using reciprocal rank fusion, de-duplicate by stable ID, and rehydrate from PostgreSQL. Apply optional ranking signals such as city relevance, exact-name match, time of day, verified delivery estimate, rating, diversity, and expressed preferences. Availability and exclusions remain hard rules. A missing travel estimate cannot satisfy a hard limit. Benchmark lexical-only and hybrid retrieval using city-scoped recall, top-k relevance, availability violations, and latency. [Elastic hybrid search](https://www.elastic.co/elasticsearch/hybrid-search)
-
-## Recommendations and preference memory
-
-- For a new user, start with stated city, diet, allergens, budget, and explicit taste. Rank eligible content by relevance, supply diversity, and observed catalogue attributes. For new dishes or restaurants, use content features and limited exposure among eligible candidates. The release has ratings without review counts or purchase history, so treat ratings as weak signals.
-- When opted-in interaction history is available, keep per-user, time-stamped preferences with provenance and expiry. Distinguish durable preferences from a one-off request. Use accepted and rejected suggestions or verified previous orders as signals, and provide review, correction, and deletion. Keep saved preferences and order data out of shared search indices. Safety restrictions override learned affinity.
-- Collaborative filtering is not feasible from this dataset. There are no user–item interactions, events, or transactions. Revisit only after enough privacy-governed activity exists. Compare it with content-based ranking using time-based holdouts and cold-start cohorts, and review sparsity, coverage, and whether it reinforces popularity bias.
+The benchmark uses fixed local time, reviewed catalogue names and categories, and independent eligibility sets. See [benchmark measurements](SEARCH_BENCHMARKS.md) and [recommendation algorithms](RECOMMENDATIONS.md).

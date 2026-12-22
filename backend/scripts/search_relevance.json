@@ -1,0 +1,16 @@
+[
+  {"label":"exact dosa","query":"Mysore Masala Dosa","city":"Hyderabad","exact_names":["Mysore Masala Dosa"]},
+  {"label":"venue name","query":"Chaat Darbar 34","city":"Hyderabad","restaurant_id":"R034"},
+  {"label":"misspelling","query":"dosai","city":"Hyderabad","base_names":["Masala Dosa","Mysore Masala Dosa"]},
+  {"label":"biryani spelling","query":"biriyani","city":"Hyderabad","base_names":["Paneer Biryani","Veg Dum Biryani","Hyderabadi Chicken Biryani","Mutton Biryani","Egg Biryani"]},
+  {"label":"paneer typo","query":"panner","city":"Hyderabad","base_names":["Paneer Biryani","Paneer Butter Masala","Paneer Tikka Salad","Kadai Paneer","Chilli Paneer"]},
+  {"label":"prefix","query":"idl","city":"Hyderabad","base_names":["Idli Sambar"]},
+  {"label":"cuisine","query":"South Indian","city":"Hyderabad","cuisine":"South Indian"},
+  {"label":"English breakfast request","query":"a light south Indian breakfast","city":"Hyderabad","base_names":["Idli Sambar","Rava Upma","Medu Vada","Masala Dosa","Mysore Masala Dosa"]},
+  {"label":"Hinglish breakfast request","query":"subah ka halka nashta","city":"Hyderabad","base_names":["Idli Sambar","Rava Upma","Medu Vada","Masala Dosa","Mysore Masala Dosa"]},
+  {"label":"vegetarian and peanut exclusion","query":"dosa","city":"Hyderabad","diet":"veg","allergens":["peanut"],"base_names":["Masala Dosa","Mysore Masala Dosa"]},
+  {"label":"budget and ETA","query":"idli","city":"Hyderabad","diet":"veg","budget":250,"max_eta_minutes":40,"base_names":["Idli Sambar"]},
+  {"label":"combined Jain restrictions","query":"dosa","city":"Hyderabad","diet":"jain","allergens":["peanut"],"budget":250,"max_eta_minutes":45,"base_names":["Masala Dosa","Mysore Masala Dosa"]},
+  {"label":"missing catalogue food","query":"pizza","city":"Hyderabad","base_names":[]},
+  {"label":"unknown allergy must fail closed","query":"dosa","city":"Hyderabad","allergens":["sesame"],"base_names":[]}
+]

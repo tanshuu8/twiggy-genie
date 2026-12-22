@@ -1,4 +1,5 @@
 import asyncio
+from typing import Any
 
 from alembic import context
 from sqlalchemy.engine import Connection
@@ -11,7 +12,23 @@ from app.database.base import Base
 
 
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata)
+    def include_object(
+        obj: Any,
+        name: str | None,
+        type_: str,
+        reflected: bool,
+        compare_to: Any,
+    ) -> bool:
+        # PostgreSQL reflects the current schema without qualification, even when
+        # the isolated fixture explicitly qualifies Alembic's version table.
+        return not (type_ == "table" and name == "alembic_version")
+
+    context.configure(
+        connection=connection,
+        target_metadata=Base.metadata,
+        version_table_schema=context.config.attributes.get("version_table_schema"),
+        include_object=include_object,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

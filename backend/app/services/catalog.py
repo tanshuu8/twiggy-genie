@@ -21,9 +21,11 @@ from app.schemas.catalog import (
     Availability,
     CatalogQuery,
     DishResult,
+    DishSearchPage,
     Page,
     RestaurantResult,
 )
+from app.search.hybrid_search import RankedCandidates, SearchRuntime
 from app.services.addresses import default_address, read_address
 from app.services.catalog_rules import availability_status, haversine_km, travel_minutes
 from app.services.profiles import read_profile, to_paise
@@ -45,15 +47,22 @@ class CatalogContext:
     allergens: tuple[str, ...] = ()
     budget: Decimal | None = None
     location: Location | None = None
+    search: SearchRuntime | None = None
+    preferred_cuisines: tuple[str, ...] = ()
 
 
 async def catalog_context(
-    db: AsyncSession, user: UserContext | None, address_id: UUID | None, now: datetime, speed: float
+    db: AsyncSession,
+    user: UserContext | None,
+    address_id: UUID | None,
+    now: datetime,
+    speed: float,
+    search: SearchRuntime | None = None,
 ) -> CatalogContext:
     if user is None:
         if address_id is not None:
             raise HTTPException(401)
-        return CatalogContext(now, speed)
+        return CatalogContext(now, speed, search=search)
     profile = await read_profile(db, user)
     if address_id is not None:
         address = await read_address(db, user, address_id)
@@ -70,6 +79,8 @@ async def catalog_context(
         tuple(profile.allergens),
         profile.budget,
         location,
+        search,
+        tuple(profile.preferred_cuisines),
     )
 
 
@@ -184,6 +195,61 @@ def matching_dishes(
     return query.where(allergens.known, ~allergens.conflict).cte("matching_dishes")
 
 
+async def eligible_dish_rows(
+    db: AsyncSession,
+    params: CatalogQuery,
+    context: CatalogContext,
+    restaurant_id: str | None = None,
+    *,
+    by_restaurant: bool = False,
+) -> list[RowMapping]:
+    scope = restaurants_scope(params, context, restaurant_id, default_city=restaurant_id is None)
+    matched = matching_dishes(
+        scope, params.model_copy(update={"q": None}), context, by_restaurant=by_restaurant
+    )
+    return list(
+        (
+            await db.execute(
+                select(scope, matched).join(matched, matched.c.restaurant_id == scope.c.id)
+            )
+        ).mappings()
+    )
+
+
+async def ranked_matches(
+    db: AsyncSession,
+    scope: CTE,
+    params: CatalogQuery,
+    context: CatalogContext,
+    *,
+    by_restaurant: bool,
+) -> tuple[CTE, RankedCandidates | None]:
+    if not params.q or context.search is None:
+        return matching_dishes(scope, params, context, by_restaurant=by_restaurant), None
+    matched = matching_dishes(
+        scope, params.model_copy(update={"q": None}), context, by_restaurant=by_restaurant
+    )
+    rows = list(
+        (
+            await db.execute(
+                select(scope, matched).join(matched, matched.c.restaurant_id == scope.c.id)
+            )
+        ).mappings()
+    )
+    ranked = await context.search.rank(
+        db, params.q, rows, params.search_mode, context.preferred_cuisines
+    )
+    ordering = {key: position for position, key in enumerate(ranked.ids)}
+    rank = (
+        case(ordering, value=matched.c.dish_id, else_=len(ordering))
+        if ordering
+        else cast(null(), Integer)
+    )
+    return select(matched, rank.label("search_rank")).where(matched.c.dish_id.in_(ranked.ids)).cte(
+        "ranked_matches"
+    ), ranked
+
+
 def availability(row: RowMapping) -> Availability:
     return Availability(
         status=row["availability"],
@@ -272,11 +338,18 @@ def page[T](items: list[T], params: CatalogQuery, total: int) -> Page[T]:
 
 
 def restaurant_rows(
-    scope: CTE, matched: CTE, *, eta_first: bool = False, detail: bool = False
+    scope: CTE,
+    matched: CTE,
+    *,
+    eta_first: bool = False,
+    detail: bool = False,
+    relevance_first: bool = False,
 ) -> tuple[Select, CTE]:
     order = [matched.c.price_paise, matched.c.dish_id]
     if eta_first:
         order.insert(0, matched.c.eta_minutes.asc().nulls_last())
+    if relevance_first:
+        order.insert(0, matched.c.search_rank)
     ranked = select(
         matched,
         func.count().over(partition_by=matched.c.restaurant_id).label("eligible_count"),
@@ -300,8 +373,11 @@ async def list_restaurants(
     db: AsyncSession, params: CatalogQuery, context: CatalogContext
 ) -> Page[RestaurantResult]:
     scope = restaurants_scope(params, context, None, default_city=True)
-    matched = matching_dishes(scope, params, context, by_restaurant=True)
-    query, ranked = restaurant_rows(scope, matched, eta_first=params.sort_by == "eta_asc")
+    matched, candidates = await ranked_matches(db, scope, params, context, by_restaurant=True)
+    relevance = candidates is not None and params.sort_by in {"rating_desc", "relevance"}
+    query, ranked = restaurant_rows(
+        scope, matched, eta_first=params.sort_by == "eta_asc", relevance_first=relevance
+    )
     sorting = {
         "rating_desc": scope.c.rating.desc(),
         "price_asc": ranked.c.min_price_paise.asc(),
@@ -309,8 +385,10 @@ async def list_restaurants(
         "eta_asc": ranked.c.eta_minutes.asc().nulls_last(),
         "distance_asc": scope.c.distance_km.asc().nulls_last(),
         "name_asc": scope.c.name.asc(),
+        "relevance": scope.c.rating.desc(),
     }
-    rows, total = await rows_for_page(db, query, params, (sorting[params.sort_by], scope.c.id))
+    primary = ranked.c.search_rank if relevance else sorting[params.sort_by]
+    rows, total = await rows_for_page(db, query, params, (primary, scope.c.id))
     PolicyDecision("catalogue_filter_applied").enforce("search_restaurants")
     allergens = await declared_allergens(db, rows)
     return page([restaurant_result(row, allergens) for row in rows], params, total)
@@ -336,14 +414,14 @@ async def list_dishes(
     params: CatalogQuery,
     context: CatalogContext,
     restaurant_id: str | None = None,
-) -> Page[DishResult]:
+) -> DishSearchPage:
     if (
         restaurant_id is not None
         and await db.scalar(select(Restaurant.id).where(Restaurant.id == restaurant_id)) is None
     ):
         raise HTTPException(404)
     scope = restaurants_scope(params, context, restaurant_id, default_city=restaurant_id is None)
-    matched = matching_dishes(scope, params, context, by_restaurant=False)
+    matched, candidates = await ranked_matches(db, scope, params, context, by_restaurant=False)
     query = select(scope, matched).join(matched, matched.c.restaurant_id == scope.c.id)
     sorting = {
         "rating_desc": matched.c.dish_rating.desc(),
@@ -352,13 +430,17 @@ async def list_dishes(
         "eta_asc": matched.c.eta_minutes.asc().nulls_last(),
         "distance_asc": scope.c.distance_km.asc().nulls_last(),
         "name_asc": matched.c.dish_name.asc(),
+        "relevance": matched.c.dish_rating.desc(),
     }
-    rows, total = await rows_for_page(
-        db, query, params, (sorting[params.sort_by], matched.c.dish_id)
-    )
+    relevance = candidates is not None and params.sort_by in {"rating_desc", "relevance"}
+    primary = matched.c.search_rank if relevance else sorting[params.sort_by]
+    rows, total = await rows_for_page(db, query, params, (primary, matched.c.dish_id))
     PolicyDecision("catalogue_filter_applied").enforce("list_dishes")
     allergens = await declared_allergens(db, rows)
-    return page([dish_result(row, allergens) for row in rows], params, total)
+    result = page([dish_result(row, allergens) for row in rows], params, total)
+    return DishSearchPage(
+        **result.model_dump(), retrieval_mode=candidates.mode if candidates else "postgres"
+    )
 
 
 async def get_dish(db: AsyncSession, dish_id: str, context: CatalogContext) -> DishResult:

@@ -36,6 +36,9 @@ REQUIRED = {
     "cancel_order",
 }
 SUPPLEMENTARY = {
+    "get_recommendations",
+    "get_similar_dishes",
+    "get_usual_order",
     "update_cart_item",
     "remove_from_cart",
     "replace_cart_item",
@@ -115,6 +118,11 @@ async def test_protocol_schema_and_order_lifecycle(mcp_http: tuple) -> None:
         assert "confirmation_id" in tools["place_order"].inputSchema["required"]
         assert tools["view_cart"].annotations.readOnlyHint
         assert not tools["place_order"].annotations.readOnlyHint
+        recommendations = await call(conn, "get_recommendations")
+        assert recommendations["period"]
+        assert not (await call(conn, "get_usual_order"))["completed_orders"]
+        similar = await call(conn, "get_similar_dishes", dish_id="D9611")
+        assert all(item["dish"]["id"] != "D9611" for item in similar["items"])
         assert (await call(conn, "view_cart"))["items"] == []
         venues = await call(conn, "search_restaurants", query="Synthetic R961", open_now=True)
         candidate = next(row for row in venues["items"] if row["id"] == "R961")

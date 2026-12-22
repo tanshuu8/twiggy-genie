@@ -7,11 +7,13 @@ dependencies = [
     "alembic>=1.16,<2",
     "argon2-cffi>=25.1,<26",
     "asyncpg>=0.30,<1",
+    "elasticsearch[async]>=8.19,<9",
     "email-validator>=2.3,<3",
     "fastapi>=0.116,<1",
     "httpx>=0.28,<1",
     "jsonschema>=4.26,<5",
     "mcp>=1.30,<2",
+    "pgvector>=0.4,<1",
     "pydantic>=2.11,<3",
     "pydantic-settings>=2.10,<3",
     "redis>=6.4,<8",
@@ -26,6 +28,20 @@ dev = [
     "pytest-asyncio>=1.1,<2",
     "ruff>=0.12,<1",
 ]
+
+[project.optional-dependencies]
+semantic = [
+    "sentence-transformers>=5.1,<6",
+    "torch>=2.8,<3",
+]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'win32' or sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.uv]
 package = false

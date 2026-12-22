@@ -27,6 +27,26 @@ class Settings(BaseSettings):
 
     redis_url: SecretStr | None = None
     elasticsearch_url: SecretStr | None = None
+    search_candidate_limit: int = Field(default=250, ge=20, le=3000)
+    search_rrf_k: int = Field(default=60, ge=1, le=1000)
+    search_timeout_seconds: float = Field(default=2.0, gt=0, le=30)
+    search_cache_ttl_seconds: int = Field(default=120, ge=1, le=3600)
+    search_index_prefix: str = Field(default="twiggy-catalogue", pattern=r"^[a-z][a-z0-9-]{0,40}$")
+    search_embeddings_enabled: bool = False
+    embedding_model: str = "intfloat/multilingual-e5-small"
+    embedding_revision: str = "614241f622f53c4eeff9890bdc4f31cfecc418b3"
+    embedding_cache_dir: Path = ROOT_ENV.parent / ".runtime" / "embedding-models"
+    embedding_batch_size: int = Field(default=16, ge=1, le=128)
+    embedding_cpu_threads: int = Field(default=2, ge=1, le=16)
+    embedding_timeout_seconds: float = Field(default=5.0, gt=0, le=60)
+    embedding_min_similarity: float = Field(default=0.75, ge=0, le=1)
+    recommendation_history_limit: int = Field(default=100, ge=1, le=500)
+    recommendation_min_support: int = Field(default=3, ge=2, le=100)
+    recommendation_min_customers: int = Field(default=3, ge=2, le=100)
+    recommendation_cuisine_weight: float = Field(default=0.20, ge=0, le=1)
+    recommendation_history_weight: float = Field(default=0.15, ge=0, le=1)
+    recommendation_time_weight: float = Field(default=0.20, ge=0, le=1)
+    recommendation_period_starts: list[int] = [6, 11, 16, 19, 23]
     auth_cookie_secure: bool = False
     auth_cookie_samesite: Literal["lax", "strict", "none"] = "lax"
     auth_session_ttl_seconds: int = Field(default=43200, ge=60, le=2592000)
@@ -75,6 +95,17 @@ class Settings(BaseSettings):
         if offsets != tuple(sorted(set(offsets))):
             raise ValueError("Order simulator offsets must be strictly increasing")
         return self
+
+    @field_validator("recommendation_period_starts")
+    @classmethod
+    def validate_periods(cls, starts: list[int]) -> list[int]:
+        if (
+            len(starts) != 5
+            or starts != sorted(set(starts))
+            or not all(0 <= hour <= 23 for hour in starts)
+        ):
+            raise ValueError("Provide five strictly increasing local hour boundaries")
+        return starts
 
     @property
     def secure_auth_cookie(self) -> bool:

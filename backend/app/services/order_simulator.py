@@ -1,6 +1,7 @@
 import asyncio
 from datetime import datetime, timedelta
 
+from asyncpg import PostgresError
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -56,6 +57,6 @@ async def run_order_simulator(
         try:
             async with factory() as db:
                 await advance_due_orders(db, utc_now())
-        except (SQLAlchemyError, OSError) as exc:
+        except (SQLAlchemyError, PostgresError, OSError) as exc:
             logger.warning("order_simulator_tick_failed", extra={"error_type": type(exc).__name__})
         await asyncio.sleep(poll_seconds)

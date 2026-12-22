@@ -16,6 +16,7 @@ async def health(response: Response) -> HealthResponse:
 async def ready(request: Request, response: Response) -> ReadinessResponse:
     readiness: Readiness = request.app.state.readiness
     result = await readiness.check()
+    result.search = await request.app.state.search.capabilities(result.dependencies)
     response.headers["Cache-Control"] = "no-store"
     if result.status == "not_ready":
         response.status_code = 503

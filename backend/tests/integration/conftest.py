@@ -20,6 +20,9 @@ BACKEND = Path(__file__).resolve().parents[2]
 def alembic_config(connection: Connection) -> Config:
     config = Config(str(BACKEND / "alembic.ini"))
     config.attributes["connection"] = connection
+    config.attributes["version_table_schema"] = connection.exec_driver_sql(
+        "SELECT current_schema()"
+    ).scalar_one()
     return config
 
 
@@ -70,7 +73,7 @@ def identity_engine(url: URL, schema: str) -> AsyncEngine:
         url,
         poolclass=NullPool,
         hide_parameters=True,
-        connect_args={"server_settings": {"search_path": schema}},
+        connect_args={"server_settings": {"search_path": f"{schema},public"}},
     )
 
 

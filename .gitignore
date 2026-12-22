@@ -60,3 +60,10 @@ Thumbs.db
 *.flac
 /.runtime/
 /tmp/
+
+# Local model weights and caches
+embedding-models/
+models--*/
+*.safetensors
+pytorch_model*.bin
+*.onnx

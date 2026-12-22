@@ -19,6 +19,7 @@ from app.mcp_server.auth import MCPRequest
 from app.mcp_server.schemas import ToolFailure
 from app.mcp_server.tools.commerce import register_commerce
 from app.mcp_server.tools.discovery import register_discovery
+from app.mcp_server.tools.recommendations import register_recommendations
 
 
 class CommerceMCP(FastMCP):
@@ -134,6 +135,7 @@ def create_mcp_server(settings: Settings) -> CommerceMCP:
     )
     register_discovery(server)
     register_commerce(server)
+    register_recommendations(server)
     return server
 
 

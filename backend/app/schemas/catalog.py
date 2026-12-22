@@ -9,7 +9,10 @@ from app.core.identity import Cuisine, Diet, normalize_allergen
 from app.schemas.identity import CityInput, Input, Rupees
 
 type VegType = Literal["veg", "egg", "nonveg"]
-type Sort = Literal["rating_desc", "price_asc", "price_desc", "eta_asc", "distance_asc", "name_asc"]
+type Sort = Literal[
+    "rating_desc", "price_asc", "price_desc", "eta_asc", "distance_asc", "name_asc", "relevance"
+]
+type SearchMode = Literal["hybrid", "lexical", "semantic", "postgres"]
 type AvailabilityStatus = Literal["open", "closed", "unknown"]
 type CatalogueId = Annotated[str, StringConstraints(min_length=1, max_length=24)]
 
@@ -39,6 +42,7 @@ class CatalogQuery(CatalogLocation):
     max_eta_minutes: int | None = Field(default=None, ge=0, le=1440)
     open_now: bool | None = None
     sort_by: Sort = "rating_desc"
+    search_mode: SearchMode = "hybrid"
     page: int = Field(default=1, ge=1, le=100000)
     page_size: int = Field(default=20, ge=1, le=100)
 
@@ -124,3 +128,7 @@ class Page[T](BaseModel):
     page_size: int
     total: int
     total_pages: int
+
+
+class DishSearchPage(Page[DishResult]):
+    retrieval_mode: SearchMode = "postgres"

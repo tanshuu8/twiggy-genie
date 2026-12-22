@@ -10,6 +10,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.config import Settings
 from app.core.identity import UserContext
+from app.search.hybrid_search import SearchRuntime
 from app.services.accounts import resolve_bearer_token
 from app.services.carts import Clock
 
@@ -23,16 +24,23 @@ class MCPRequest:
     settings: Settings
     clock: Clock
     request_id: str
+    search: SearchRuntime
 
 
 class MCPAuthentication:
     def __init__(
-        self, app: ASGIApp, sessions: SessionFactory, settings: Settings, clock: Clock
+        self,
+        app: ASGIApp,
+        sessions: SessionFactory,
+        settings: Settings,
+        clock: Clock,
+        search: Callable[[], SearchRuntime],
     ) -> None:
         self.app = app
         self.sessions = sessions
         self.settings = settings
         self.clock = clock
+        self.search = search
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         request = Request(scope)
@@ -64,7 +72,7 @@ class MCPAuthentication:
             await response(scope, receive, send)
             return
         request.state.mcp_request = MCPRequest(
-            user, factory, self.settings, self.clock, request.state.request_id
+            user, factory, self.settings, self.clock, request.state.request_id, self.search()
         )
 
         async def private_response(message: Message) -> None:

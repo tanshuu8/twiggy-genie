@@ -15,6 +15,7 @@ from app.schemas.catalog import (
     Page,
     RestaurantResult,
 )
+from app.search.hybrid_search import SearchRuntime
 from app.services import catalog
 from app.services.accounts import resolve_bearer_token, resolve_browser_session
 
@@ -40,12 +41,19 @@ async def optional_catalog_user(
 Viewer = Annotated[UserContext | None, Depends(optional_catalog_user)]
 
 
+def search_runtime(request: Request) -> SearchRuntime:
+    return request.app.state.search
+
+
+Search = Annotated[SearchRuntime, Depends(search_runtime)]
+
+
 @router.get("/restaurants")
 async def restaurants(
-    params: Filters, db: Db, user: Viewer, now: Clock, settings: AppSettings
+    params: Filters, db: Db, user: Viewer, now: Clock, settings: AppSettings, search: Search
 ) -> Page[RestaurantResult]:
     context = await catalog.catalog_context(
-        db, user, params.address_id, now, settings.delivery_speed_kmph
+        db, user, params.address_id, now, settings.delivery_speed_kmph, search
     )
     return await catalog.list_restaurants(db, params, context)
 
@@ -73,19 +81,20 @@ async def menu(
     user: Viewer,
     now: Clock,
     settings: AppSettings,
+    search: Search,
 ) -> Page[DishResult]:
     context = await catalog.catalog_context(
-        db, user, params.address_id, now, settings.delivery_speed_kmph
+        db, user, params.address_id, now, settings.delivery_speed_kmph, search
     )
     return await catalog.list_dishes(db, params, context, restaurant_id)
 
 
 @router.get("/dishes")
 async def dishes(
-    params: Filters, db: Db, user: Viewer, now: Clock, settings: AppSettings
+    params: Filters, db: Db, user: Viewer, now: Clock, settings: AppSettings, search: Search
 ) -> Page[DishResult]:
     context = await catalog.catalog_context(
-        db, user, params.address_id, now, settings.delivery_speed_kmph
+        db, user, params.address_id, now, settings.delivery_speed_kmph, search
     )
     return await catalog.list_dishes(db, params, context)
 

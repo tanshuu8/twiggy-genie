@@ -79,7 +79,12 @@ def register_discovery(server: FastMCP) -> None:
         )
         async with request.sessions() as db:
             context = await catalog.catalog_context(
-                db, request.user, address_id, request.clock(), request.settings.delivery_speed_kmph
+                db,
+                request.user,
+                address_id,
+                request.clock(),
+                request.settings.delivery_speed_kmph,
+                request.search,
             )
             result = await catalog.list_restaurants(db, filters, context)
         return RestaurantPage(
@@ -134,7 +139,12 @@ def register_discovery(server: FastMCP) -> None:
         )
         async with request.sessions() as db:
             context = await catalog.catalog_context(
-                db, request.user, address_id, request.clock(), request.settings.delivery_speed_kmph
+                db,
+                request.user,
+                address_id,
+                request.clock(),
+                request.settings.delivery_speed_kmph,
+                request.search,
             )
             result = await catalog.list_dishes(db, filters, context, restaurant_id)
         return MenuPage(

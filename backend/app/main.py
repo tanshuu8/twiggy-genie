@@ -19,6 +19,10 @@ from app.infrastructure.readiness import readiness_clients
 from app.mcp_server.auth import MCPAuthentication
 from app.mcp_server.server import create_mcp_server, mcp_lifespan
 from app.models.identity import utc_now
+from app.search.cache import SearchCache
+from app.search.elasticsearch import elastic_client
+from app.search.embeddings import LocalEmbeddingProvider
+from app.search.hybrid_search import SearchRuntime
 from app.services.accounts import PasswordService
 from app.services.order_simulator import run_order_simulator
 
@@ -56,6 +60,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
             )
             app.state.readiness = await stack.enter_async_context(readiness_clients(config, engine))
+            elastic = elastic_client(config)
+            if elastic is not None:
+                stack.push_async_callback(elastic.close)
+            app.state.search = SearchRuntime(
+                config,
+                elastic,
+                SearchCache(
+                    app.state.readiness.redis,
+                    config.search_cache_ttl_seconds,
+                    config.search_timeout_seconds,
+                ),
+                LocalEmbeddingProvider(config) if config.search_embeddings_enabled else None,
+            )
             await stack.enter_async_context(mcp_lifespan(mcp))
             if config.order_simulator_enabled and app.state.session_factory is not None:
                 await stack.enter_async_context(
@@ -99,7 +116,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         Route(
             "/mcp",
             MCPAuthentication(
-                mcp_http, lambda: app.state.session_factory, config, lambda: app.state.mcp_clock()
+                mcp_http,
+                lambda: app.state.session_factory,
+                config,
+                lambda: app.state.mcp_clock(),
+                lambda: app.state.search,
             ),
             methods=["GET", "POST", "DELETE"],
         )
