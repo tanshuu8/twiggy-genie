@@ -73,6 +73,19 @@ class Settings(BaseSettings):
     eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
     delivery_speed_kmph: float = Field(default=20.0, gt=0, le=100, allow_inf_nan=False)
     order_confirmation_ttl_seconds: int = Field(default=300, ge=1, le=3600)
+    gemini_api_key: SecretStr | None = None
+    llm_provider: Literal["gemini", "disabled"] = "disabled"
+    llm_model: str = "gemini-3.8-flash"
+    llm_temperature: float = Field(default=0.2, ge=0, le=2)
+    llm_input_usd_per_million: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    llm_output_usd_per_million: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    llm_cached_input_usd_per_million: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    agent_max_tool_calls: int = Field(default=10, ge=3, le=24)
+    agent_max_model_calls: int = Field(default=5, ge=1, le=10)
+    agent_max_retries: int = Field(default=1, ge=0, le=2)
+    agent_timeout_seconds: float = Field(default=45, ge=5, le=120)
+    agent_tool_timeout_seconds: float = Field(default=8, gt=0, le=30)
+    mcp_server_url: str = "http://127.0.0.1:8000/mcp"
     order_simulator_enabled: bool = True
     order_simulator_poll_seconds: float = Field(default=1.0, gt=0, le=60, allow_inf_nan=False)
     order_accepted_seconds: int = Field(default=15, gt=0, le=86400)
@@ -117,10 +130,37 @@ class Settings(BaseSettings):
             raise ValueError("SameSite=None requires secure authentication cookies")
         return self
 
-    @field_validator("postgres_password", "redis_url", "elasticsearch_url", mode="before")
+    @field_validator(
+        "postgres_password",
+        "redis_url",
+        "elasticsearch_url",
+        "gemini_api_key",
+        "llm_input_usd_per_million",
+        "llm_output_usd_per_million",
+        "llm_cached_input_usd_per_million",
+        mode="before",
+    )
     @classmethod
     def blank_means_unconfigured(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("mcp_server_url")
+    @classmethod
+    def validate_mcp_url(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.path != "/mcp"
+            or not url.hostname
+            or url.username is not None
+            or url.query
+            or url.fragment
+            or (
+                url.scheme != "https"
+                and not (url.scheme == "http" and url.hostname in {"localhost", "127.0.0.1", "::1"})
+            )
+        ):
+            raise ValueError("MCP URL must use HTTPS or loopback HTTP and the exact /mcp path")
+        return value
 
     @field_validator("cors_origins", "mcp_allowed_origins")
     @classmethod

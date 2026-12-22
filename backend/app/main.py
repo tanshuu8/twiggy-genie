@@ -10,12 +10,14 @@ from starlette.middleware.cors import CORSMiddleware
 from starlette.middleware.exceptions import ExceptionMiddleware
 from starlette.routing import Route
 
+from app.agent.runtime import ChatRuntime
 from app.api.router import router
 from app.core.config import Settings
 from app.core.exceptions import http_error, unexpected_error, validation_error
 from app.core.logging import RequestLoggingMiddleware, configure_logging
 from app.database.session import create_engine
 from app.infrastructure.readiness import readiness_clients
+from app.llm.provider import configured_model
 from app.mcp_server.auth import MCPAuthentication
 from app.mcp_server.server import create_mcp_server, mcp_lifespan
 from app.models.identity import utc_now
@@ -59,6 +61,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.session_factory = (
                 async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
             )
+            app.state.chat = (
+                ChatRuntime(config, app.state.session_factory, configured_model(config))
+                if app.state.session_factory is not None
+                else None
+            )
+            if app.state.chat is not None:
+                stack.push_async_callback(app.state.chat.close)
             app.state.readiness = await stack.enter_async_context(readiness_clients(config, engine))
             elastic = elastic_client(config)
             if elastic is not None:

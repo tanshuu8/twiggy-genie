@@ -14,7 +14,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlalchemy.schema import CreateSchema, DropSchema
 
+from app.core.event_loop import selector_loop
+
 BACKEND = Path(__file__).resolve().parents[2]
+
+
+def pytest_asyncio_loop_factories():
+    return {"selector": selector_loop}
 
 
 def alembic_config(connection: Connection) -> Config:

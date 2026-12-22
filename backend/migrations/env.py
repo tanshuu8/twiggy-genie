@@ -21,7 +21,17 @@ def run_migrations(connection: Connection) -> None:
     ) -> bool:
         # PostgreSQL reflects the current schema without qualification, even when
         # the isolated fixture explicitly qualifies Alembic's version table.
-        return not (type_ == "table" and name == "alembic_version")
+        return not (
+            type_ == "table"
+            and name
+            in {
+                "alembic_version",
+                "checkpoint_migrations",
+                "checkpoints",
+                "checkpoint_blobs",
+                "checkpoint_writes",
+            }
+        )
 
     context.configure(
         connection=connection,

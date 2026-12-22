@@ -159,7 +159,9 @@ async def issue_api_token(
     return token, raw
 
 
-async def resolve_bearer_token(db: AsyncSession, raw: str | None) -> UserContext:
+async def resolve_bearer_token(
+    db: AsyncSession, raw: str | None, *, allow_agent: bool = False
+) -> UserContext:
     denied = HTTPException(401, headers={"WWW-Authenticate": "Bearer"})
     if raw is None or not BEARER_FORMAT.fullmatch(raw):
         raise denied
@@ -178,6 +180,7 @@ async def resolve_bearer_token(db: AsyncSession, raw: str | None) -> UserContext
                     & (User.account_type == AccountType.REGULAR),
                     (ApiToken.purpose == TokenPurpose.EVALUATION)
                     & (User.account_type == AccountType.EVALUATION),
+                    (ApiToken.purpose == TokenPurpose.AGENT) & allow_agent,
                 ),
             )
         )

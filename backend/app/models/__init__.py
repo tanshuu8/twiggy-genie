@@ -1,3 +1,3 @@
-from app.models import catalog, commerce, embeddings, identity
+from app.models import catalog, chat, commerce, embeddings, identity
 
-__all__ = ["catalog", "commerce", "embeddings", "identity"]
+__all__ = ["catalog", "chat", "commerce", "embeddings", "identity"]

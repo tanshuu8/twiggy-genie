@@ -1,7 +1,7 @@
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 
-from sqlalchemy import and_, case, or_
+from sqlalchemy import case, func, or_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.exceptions import HTTPException
@@ -25,20 +25,22 @@ async def enforce_rate_limit(
             .on_conflict_do_update(
                 index_elements=[AuthRateLimit.key],
                 set_={
-                    "window_start": window_start,
+                    # A delayed request can acquire the row after the next window starts.
+                    "window_start": func.greatest(AuthRateLimit.window_start, window_start),
                     "attempts": case((previous_window, 1), else_=AuthRateLimit.attempts + 1),
                 },
-                where=or_(
-                    previous_window,
-                    and_(
-                        AuthRateLimit.window_start == window_start, AuthRateLimit.attempts < limit
-                    ),
-                ),
+                where=or_(previous_window, AuthRateLimit.attempts < limit),
             )
             .returning(AuthRateLimit.attempts)
         )
         allowed = allowed and count is not None
     await db.commit()
     if not allowed:
-        retry_after = window_start + timedelta(seconds=window_seconds) - now
+        finished_at = utc_now()
+        active_window = max(window, int(finished_at.timestamp()) // window_seconds * window_seconds)
+        retry_after = (
+            datetime.fromtimestamp(active_window, UTC)
+            + timedelta(seconds=window_seconds)
+            - finished_at
+        )
         raise HTTPException(429, headers={"Retry-After": str(int(retry_after.total_seconds()) + 1)})

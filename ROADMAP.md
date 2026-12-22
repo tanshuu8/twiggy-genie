@@ -9,7 +9,7 @@
 | 5 | Guardrails | Shared deterministic policy, scoped spending limits, staged high-value approval, catalogue content containment, and adversarial regression tests implemented. |
 | 6 | MCP server | Official FastMCP Streamable HTTP server, authenticated typed tools, and actual client integration tests implemented. |
 | 7 | Hybrid search and recommendations | Elasticsearch, optional local embeddings, pgvector retrieval, deterministic rank fusion and personalized recommendations implemented. |
-| 8 | LangGraph agent | Planned |
+| 8 | LangGraph agent | Backend graph, MCP delegation, persisted checkout approvals, and streaming API implemented. Live Gemini verification pending authorization. |
 | 9 | React application | Planned |
 | 10 | Voice, Hinglish and live tracking | Planned |
 | 11 | Evaluations and adversarial testing | Planned |

@@ -164,7 +164,7 @@ class Session(Credential, Base):
 class ApiToken(Credential, Base):
     __tablename__ = "api_tokens"
     __table_args__ = (
-        CheckConstraint("purpose IN ('mcp', 'evaluation')", name="ck_api_tokens_purpose"),
+        CheckConstraint("purpose IN ('mcp', 'evaluation', 'agent')", name="ck_api_tokens_purpose"),
         CheckConstraint("octet_length(token_digest) = 32", name="ck_api_tokens_digest_length"),
         Index("ix_api_tokens_owner_created", "user_id", "created_at"),
     )

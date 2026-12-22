@@ -30,6 +30,7 @@ class AccountType(StrEnum):
 
 
 class TokenPurpose(StrEnum):
+    AGENT = "agent"
     MCP = "mcp"
     EVALUATION = "evaluation"
 

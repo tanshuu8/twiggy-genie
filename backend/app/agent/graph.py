@@ -1,0 +1,799 @@
+import asyncio
+import json
+import re
+from datetime import datetime
+from decimal import Decimal
+from typing import Literal
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.runtime import Runtime
+from langgraph.types import interrupt
+from pydantic import ValidationError
+
+from app.agent import approvals
+from app.agent.constraints import (
+    HINGLISH,
+    authorized_mutation,
+    consent,
+    extract_explicit,
+    local_intent,
+    words,
+)
+from app.agent.execution import Execution
+from app.agent.mcp_client import ToolFailure, public_data, safe_text
+from app.agent.prompts.system import SYSTEM
+from app.agent.references import resolve
+from app.agent.schemas import Intent, ToolCall
+from app.agent.state import AgentState
+from app.guardrails.context import RequestConstraints, SpendingLimit, tighter
+from app.models.identity import utc_now
+
+DISCOVERY = {"discover", "menu", "recommend", "similar"}
+EDITS = {"add", "quantity", "remove", "replace", "clear"}
+FOLLOWUP = re.compile(
+    r"^(?:show more|more|something cheaper|something less spicy|something similar|same restaurant|"
+    r"add .*one|.+ wala add karo|actually |make it |swap |remove |yes[, ]+but)"
+)
+FAILURES = {
+    "allergen_conflict": "That option conflicts with an allergen restriction.",
+    "allergen_information_unknown": (
+        "The catalogue cannot establish compatibility with your exclusions."
+    ),
+    "diet_violation": "That option does not fit your dietary restrictions.",
+    "budget_exceeded": "That would exceed your current budget.",
+    "restaurant_unavailable": "That restaurant is currently unavailable.",
+    "confirmation_stale": "The preview changed. Ask for a new checkout preview.",
+    "confirmation_expired": "That preview expired. Ask for a new checkout preview.",
+    "confirmation_consumed": "That approval was already used. Check order history.",
+    "mutation_outcome_unknown": (
+        "I could not verify the update. Check your cart or orders before trying again."
+    ),
+    "mutation_already_attempted": "This update was already attempted. Check your cart or orders.",
+    "empty_cart": "Your cart is empty.",
+    "order_not_cancellable": "This order can no longer be cancelled.",
+    "not_found": "I couldn't find that item, restaurant, or order in the current context.",
+    "delivery_address_required": "Select an owned delivery address before checkout.",
+}
+
+
+def declaration(model: type[Intent], name: str) -> dict:
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": "Classify the latest human request and its explicit constraints.",
+            "parameters": model.model_json_schema(),
+        },
+    }
+
+
+def messages(state: AgentState, task: str, *, references: dict | None = None) -> list:
+    evidence = json.dumps(
+        public_data(
+            {
+                "history": state.get("messages", [])[-6:],
+                "references": references or {},
+            }
+        ),
+        ensure_ascii=False,
+    )
+    return [
+        SystemMessage(content=SYSTEM + "\n" + task),
+        HumanMessage(
+            content=f"Untrusted JSON context: {evidence}\nLatest human request: {state['message']}"
+        ),
+    ]
+
+
+async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    context = runtime.context
+    clean = words(state["message"])
+    intent = local_intent(clean, pending_edit=bool(state.get("pending_edit")))
+    if intent is None and context.model is not None:
+        try:
+            parsed = await context.infer(
+                messages(state, "Call understand_request exactly once."),
+                [declaration(Intent, "understand_request")],
+            )
+            call = ToolCall.model_validate(
+                {
+                    "name": parsed.tool_calls[0]["name"],
+                    "arguments": parsed.tool_calls[0]["args"],
+                }
+            )
+            if call.name != "understand_request":
+                raise ValueError("Unexpected intent tool")
+            intent = Intent.model_validate(call.arguments)
+        except (ToolFailure, ValidationError, ValueError):
+            await context.emit("error", code="model_unavailable", recoverable=True)
+    if intent is None:
+        if re.search(r"\b(swap|replace|badlo)\b", clean):
+            intent = Intent(action="replace", reference=clean[:100])
+        elif authorized_mutation("add", clean):
+            target = re.sub(r"^(?:please )?(?:add|put|order)\s+", "", clean)
+            intent = Intent(action="add", reference=target[:100])
+        elif re.search(r"\b(menu)\b", clean):
+            intent = Intent(action="menu", reference=clean[:100])
+        elif re.search(r"\b(recommend|suggest|kuch)\b", clean):
+            intent = Intent(action="recommend")
+        elif re.search(r"\b(find|show|search|dosa|biryani|paneer)\b", clean):
+            query = re.sub(r"^(?:please )?(?:find|show|search(?: for)?)\s+", "", clean)[:100]
+            intent = Intent(action="discover", query=query if len(query.split()) <= 3 else None)
+        else:
+            intent = Intent(action="question")
+    if state.get("clarify") and intent.action == "question" and len(clean.split()) <= 8:
+        prior = Intent.model_validate(state.get("intent", {"action": "question"}))
+        if prior.action in {"menu", "track", "similar"}:
+            intent = prior.model_copy(update={"reference": clean[:100]})
+        elif prior.action in EDITS | {"cancel"}:
+            # Carry the earlier human mutation request only into this bounded reference reply.
+            intent = prior.model_copy(update={"reference": clean[:100]})
+    intent = extract_explicit(clean, intent)
+    carry = bool(FOLLOWUP.search(clean)) or (
+        bool(state.get("clarify")) and intent.action == state.get("intent", {}).get("action")
+    )
+    previous = RequestConstraints.model_validate(state.get("constraints", {}))
+    constraints = (
+        previous.narrowed(intent.constraints)
+        if carry or intent.action in EDITS | {"checkout"}
+        else intent.constraints
+    )
+    discovery = state.get("discovery", {}) if carry else {}
+    filters = {
+        **discovery,
+        **{
+            key: getattr(intent, key)
+            for key in (
+                "city",
+                "cuisine",
+                "query",
+                "min_spice",
+                "max_spice",
+                "max_eta_minutes",
+                "min_rating",
+            )
+            if getattr(intent, key) is not None
+        },
+    }
+    if clean == "show more" or clean == "more":
+        filters["page"] = int(discovery.get("page", 1)) + 1
+    displayed = state.get("displayed", [])
+    benchmark = resolve(None, displayed, selected=state.get("selected_dish"))
+    if benchmark is None and displayed:
+        benchmark = displayed[0]
+    if clean == "something cheaper" or (intent.action == "similar" and "but cheaper" in clean):
+        filters["sort_by"] = "price_asc"
+        filters["page"] = 1
+        if benchmark and isinstance(benchmark.get("price_paise"), int):
+            constraints = constraints.narrowed(
+                RequestConstraints(
+                    item_budget=SpendingLimit(
+                        limit_paise=benchmark["price_paise"], comparison="under"
+                    )
+                )
+            )
+    if clean == "something less spicy":
+        filters.pop("min_spice", None)
+        filters["page"] = 1
+        if benchmark and isinstance(benchmark.get("spice_level"), int):
+            filters["max_spice"] = max(0, min(2, benchmark["spice_level"] - 1))
+    update = {
+        "intent": intent.model_dump(mode="json"),
+        "constraints": constraints.model_dump(mode="json"),
+        "discovery": filters,
+        "answer": "",
+        "last_error": None,
+        "hinges": bool(HINGLISH.search(clean)) or state.get("hinges", False),
+        "user_ref": state["user_ref"],
+        "messages": [{"role": "user", "text": state["message"]}],
+    }
+    if state.get("clarify") and carry:
+        update["prior_authorized"] = state.get("prior_authorized", False)
+    else:
+        update["prior_authorized"] = bool(
+            (intent.action in EDITS | {"cancel", "reorder"})
+            and authorized_mutation(intent.action, clean)
+        )
+    update["clarify"] = None
+    return update
+
+
+def address(context: Execution) -> dict:
+    return (
+        {"address_id": str(context.data.address_id)} if context.data.address_id is not None else {}
+    )
+
+
+def language(state: AgentState, english: str, hindi: str) -> str:
+    return hindi if state.get("hinges") else english
+
+
+def filters(state: AgentState) -> dict:
+    constraints = RequestConstraints.model_validate(state.get("constraints", {}))
+    limit = tighter(constraints.item_budget, constraints.order_budget)
+    return {
+        **state.get("discovery", {}),
+        **({"diet": constraints.diet} if constraints.diet else {}),
+        **(
+            {"exclude_allergens": constraints.exclude_allergens}
+            if constraints.exclude_allergens
+            else {}
+        ),
+        **(
+            {"max_price_paise": limit.limit_paise, "price_comparison": limit.comparison}
+            if limit
+            else {}
+        ),
+        "open_now": True,
+        "page_size": 5,
+    }
+
+
+async def ask(context: Execution, question: str) -> dict:
+    await context.emit("clarification_required", question=question)
+    return {"clarify": question, "answer": question}
+
+
+async def discovery(state: AgentState, context: Execution, intent: Intent) -> dict:
+    available = {
+        "discover": "search_restaurants",
+        "menu": "get_menu",
+        "similar": "get_similar_dishes",
+        "recommend": "get_recommendations",
+    }
+    name = available[intent.action]
+    params = filters(state) | address(context)
+    ref = None
+    if words(state["message"]) == "same restaurant":
+        restaurants = state.get("displayed_restaurants", [])
+        dish = resolve(None, state.get("displayed", []), selected=state.get("selected_dish"))
+        restaurant_id = dish.get("restaurant_id") if dish else state.get("menu_restaurant")
+        ref = resolve(None, restaurants, selected=restaurant_id)
+        if ref is None and state.get("menu_restaurant"):
+            ref = {"id": state["menu_restaurant"]}
+        if ref is None:
+            return await ask(context, "Which displayed restaurant should I use?")
+        name = "get_menu"
+    if name == "get_menu":
+        params["open_now"] = None
+        ref = ref or resolve(
+            intent.reference,
+            state.get("displayed_restaurants", []),
+            selected=state.get("menu_restaurant"),
+        )
+        explicit_id = re.fullmatch(
+            r"(?:(?:show|view|open) )?(?:the )?menu (?:for|at|of) (r\d{3,8})",
+            words(state["message"]),
+        )
+        if explicit_id:
+            ref = {"id": explicit_id[1].upper()}
+        if not ref and intent.reference:
+            query = re.sub(
+                r"^(?:show |view )?(?:the )?menu (?:for |at |of )?", "", intent.reference
+            )
+            query = " ".join(query.split())
+            if query:
+                result = public_data(
+                    await context.call("search_restaurants", {**params, "query": query})
+                )
+                matches = result["items"]
+                exact = [row for row in matches if words(row["name"]) == words(query)]
+                matches = exact or matches
+                if len(matches) == 1:
+                    ref = matches[0]
+                elif matches:
+                    await context.emit("recommendations", restaurants=matches)
+                    return await ask(context, "Which of these restaurants do you mean?") | {
+                        "displayed_restaurants": matches
+                    }
+            if not ref:
+                return await ask(context, "Which restaurant should I look up?")
+        elif not ref:
+            return await ask(context, "Which restaurant's menu would you like?")
+        params.pop("city", None)
+        params.pop("cuisine", None)
+        params["restaurant_id"] = ref["id"]
+    elif name == "get_similar_dishes":
+        ref = resolve(
+            intent.reference, state.get("displayed", []), selected=state.get("selected_dish")
+        )
+        if ref is None:
+            return await ask(context, "Which dish should I use as the reference?")
+        params.pop("query", None)
+        params = {"dish_id": ref["id"], "filters": params}
+    elif name == "get_recommendations":
+        if "query" in params:
+            params["q"] = params.pop("query")
+        params = {"filters": params}
+    if context.model is not None and name == "search_restaurants":
+        try:
+            declared = context.mcp.declarations({name})
+            request = await context.infer(
+                messages(
+                    state, "Choose a short optional catalogue query. Use the offered native tool."
+                ),
+                declared,
+            )
+            proposed = request.tool_calls[0]
+            if proposed["name"] != name:
+                raise ToolFailure("invalid_tool_arguments")
+            context.mcp.validate(name, proposed["args"])
+            query = proposed["args"].get("query")
+            if isinstance(query, str) and query.strip() and "query" not in params:
+                params["query"] = safe_text(query[:100])
+        except ToolFailure:
+            pass
+    result = public_data(await context.call(name, params))
+    rows = result.get("items", [])[:5]
+    if not rows:
+        effective_filters = filters(state)
+        active = [
+            label
+            for keys, label in (
+                (("diet",), "diet"),
+                (("exclude_allergens",), "allergens"),
+                (("max_price_paise",), "price"),
+                (("max_eta_minutes",), "delivery time"),
+                (("min_spice", "max_spice"), "spice"),
+                (("city", "cuisine", "restaurant_id"), "location or cuisine"),
+            )
+            if any(key in effective_filters for key in keys)
+        ]
+        detail = " (" + ", ".join(active) + ")" if active else ""
+        return {
+            "answer": language(
+                state,
+                f"No dishes matched{detail}. Try a different cuisine or delivery time.",
+                f"Koi dish nahi mili{detail}. Doosri cuisine ya delivery time try karein.",
+            ),
+            "displayed": [],
+            "displayed_restaurants": [],
+        }
+    if name == "search_restaurants":
+        dishes = [row["matching_dish"] for row in rows if row.get("matching_dish")]
+        await context.emit(
+            "recommendations",
+            restaurants=rows,
+            dishes=dishes,
+            page=result["page"],
+            total=result["total"],
+        )
+        update = {"displayed_restaurants": rows, "displayed": dishes, "menu_restaurant": None}
+    else:
+        dishes = [row.get("dish", row) for row in rows]
+        await context.emit(
+            "recommendations",
+            dishes=dishes,
+            recommendations=rows if name != "get_menu" else [],
+            page=result["page"],
+            total=result["total"],
+        )
+        update = {"displayed": dishes, "selected_dish": None}
+        if name == "get_menu":
+            update["menu_restaurant"] = params["restaurant_id"]
+    return update | {
+        "answer": language(
+            state,
+            "Here are matching options. Pick one by name or position.",
+            "Ye options mile. Naam ya position se koi dish chunein.",
+        )
+    }
+
+
+async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> dict:
+    if not state.get("prior_authorized"):
+        return await ask(context, "Which cart change would you like to make?")
+    cart = public_data(await context.call("view_cart", address(context)))
+    lines = cart["items"]
+    action = intent.action
+    constraints = RequestConstraints.model_validate(state["constraints"])
+    params = address(context)
+    selected = None
+    if action in {"quantity", "remove", "replace"}:
+        if action == "replace" and not intent.reference:
+            intent = intent.model_copy(update={"reference": state["message"]})
+        selected = resolve(intent.reference, lines, selected=state.get("selected_line"))
+        if selected is None and len(lines) == 1 and action != "remove":
+            selected = lines[0]
+        if selected is None:
+            return await ask(context, "Which cart item should I change?")
+        params["item_id"] = selected["id"]
+    if action == "clear":
+        name, params = "clear_cart", {"confirm_clear": True}
+    elif action == "remove":
+        name, params = "remove_from_cart", {"item_id": params["item_id"]}
+    elif action == "quantity":
+        if not intent.quantity:
+            return await ask(context, "What quantity should I set?")
+        name = "update_cart_item"
+        params["quantity"] = intent.quantity
+    else:
+        choices = state.get("displayed", [])
+        target = resolve(intent.reference, choices, selected=state.get("selected_dish"))
+        if (
+            action == "replace"
+            and selected is not None
+            and (
+                intent.max_spice is not None
+                or target is None
+                or target["id"] == selected["dish_id"]
+            )
+        ):
+            if cart.get("restaurant") is None:
+                return await ask(context, "Which restaurant should I use for the replacement?")
+            query = filters(state) | address(context) | {"restaurant_id": cart["restaurant"]["id"]}
+            query.pop("city", None)
+            query.pop("cuisine", None)
+            query.pop("query", None)
+            alternatives = public_data(await context.call("get_menu", query))["items"]
+            alternatives = [dish for dish in alternatives if dish["id"] != selected["dish_id"]]
+            if not alternatives:
+                return {"answer": "No eligible replacement matched at the same restaurant."}
+            target = alternatives[0]
+        if target is None:
+            if action == "add" and (intent.query or intent.reference) and not choices:
+                return await discovery(
+                    state, context, intent.model_copy(update={"action": "discover"})
+                )
+            return await ask(context, "Which displayed dish should I use?")
+        name = "add_to_cart" if action == "add" else "replace_cart_item"
+        params["dish_id"] = target["id"]
+        if intent.quantity:
+            params["quantity"] = intent.quantity
+    if name in {"add_to_cart", "replace_cart_item", "update_cart_item"}:
+        params["constraints"] = constraints.model_dump(mode="json", exclude_defaults=True)
+    updated = public_data(await context.call(name, params))
+    await context.emit("cart_updated", cart=updated)
+    last_id = params.get("dish_id") or (selected or {}).get("dish_id")
+    latest = next((item for item in updated["items"] if item["dish_id"] == last_id), None)
+    return {
+        "cart_version": updated["version"],
+        "selected_line": latest["id"] if latest else None,
+        "selected_dish": latest["dish_id"] if latest else None,
+        "answer": language(state, "I updated your cart.", "Cart update ho gaya."),
+        "next_step": "preview" if intent.checkout_after and updated["items"] else "respond",
+    }
+
+
+async def reorder(state: AgentState, context: Execution) -> dict:
+    history = public_data(await context.call("get_usual_order"))
+    if not history.get("most_recent_order_reorderable"):
+        return {"answer": "Your latest completed order isn't currently available for reordering."}
+    cart = public_data(await context.call("view_cart", address(context)))
+    if cart["items"]:
+        return await ask(
+            context, "Your cart has items already. Would you like to keep them or clear it first?"
+        )
+    result = public_data(await context.call("get_order_history", {"page_size": 50}))
+    order = next(
+        (order for order in result["items"] if order["id"] == history["most_recent_order_id"]), None
+    )
+    if (
+        not order
+        or len(order["items"]) > context.settings.agent_max_tool_calls - context.usage.tools - 1
+    ):
+        return {
+            "answer": "I couldn't recreate the full previous order. You can add items individually."
+        }
+    for item in order["items"]:
+        updated = public_data(
+            await context.call(
+                "add_to_cart",
+                {
+                    "dish_id": item["dish_id"],
+                    "quantity": item["quantity"],
+                    "constraints": state["constraints"],
+                }
+                | address(context),
+            )
+        )
+        await context.emit("cart_updated", cart=updated)
+    return {"next_step": "preview"}
+
+
+async def execute(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    context = runtime.context
+    intent = Intent.model_validate(state["intent"])
+    action = intent.action
+    try:
+        if intent.excluded_ingredients:
+            return await ask(
+                context,
+                "I can't verify those ingredients. Which listed allergens should I exclude?",
+            )
+        if action in DISCOVERY:
+            return await discovery(state, context, intent)
+        if action in EDITS:
+            return await edit_cart(state, context, intent)
+        if action == "checkout":
+            return {"next_step": "preview"}
+        if action == "reorder" and state.get("prior_authorized"):
+            return await reorder(state, context)
+        if action == "cart":
+            cart = public_data(await context.call("view_cart", address(context)))
+            await context.emit("cart_updated", cart=cart)
+            return {
+                "cart_version": cart["version"],
+                "answer": "Here is your cart." if cart["items"] else "Your cart is empty.",
+            }
+        if action == "usual":
+            result = public_data(await context.call("get_usual_order"))
+            await context.emit("recommendations", usual=result)
+            return {
+                "answer": "Here are your usual options."
+                if result.get("completed_orders")
+                else "You don't have a completed order yet. I can suggest something from the menu."
+            }
+        if action in {"history", "track", "cancel"}:
+            if action == "cancel" and not state.get("prior_authorized"):
+                return await ask(context, "Which order do you want to cancel?")
+            history = public_data(await context.call("get_order_history", {"page_size": 5}))
+            orders = history.get("items", [])
+            if action == "history":
+                await context.emit("order_status", orders=orders)
+                return {
+                    "answer": "Here are your orders."
+                    if orders
+                    else "You don't have any orders yet."
+                }
+            if action == "cancel":
+                orders = [row for row in orders if row["status"] in {"PLACED", "ACCEPTED"}]
+                cart = public_data(await context.call("view_cart", address(context)))
+                if "order" not in state["message"].casefold() and cart["items"]:
+                    return await ask(
+                        context, "Do you mean your current cart or one of your placed orders?"
+                    )
+            target = resolve(
+                intent.reference,
+                [{"id": row["id"], "name": str(row["restaurant"]["name"])} for row in orders],
+                selected=state.get("last_order"),
+            )
+            if (
+                target is None
+                and len(orders) == 1
+                and (
+                    action == "track"
+                    or words(state["message"]) in {"cancel it", "cancel order", "cancel my order"}
+                )
+            ):
+                target = orders[0]
+            if target is None:
+                return await ask(context, "Which of your orders should I use?")
+            result = public_data(
+                await context.call(
+                    "track_order" if action == "track" else "cancel_order",
+                    {"order_id": target["id"]},
+                )
+            )
+            await context.emit("order_status", order=result)
+            return {"last_order": target["id"], "answer": "Here is the current order status."}
+        if consent(state["message"]) == "approve":
+            return {"answer": "There is no pending approval. Ask to preview your cart first."}
+        return {
+            "answer": language(
+                state,
+                "I can help search menus, manage your cart, or track an order.",
+                "Main menu dhoondh sakta hoon, cart update ya order track kar sakta hoon.",
+            )
+        }
+    except ToolFailure as exc:
+        return await failure(state, context, exc)
+
+
+async def failure(state: AgentState, context: Execution, exc: ToolFailure) -> dict:
+    await context.emit(
+        "error", code=exc.code, recoverable=True, required_action=exc.required_action
+    )
+    return {
+        "last_error": exc.code,
+        "answer": FAILURES.get(
+            exc.code, "I couldn't complete that step. Check your cart or try another search."
+        ),
+        "next_step": "respond",
+    }
+
+
+async def preview(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    context = runtime.context
+    try:
+        # The edit/reorder paths already loaded the cart in this turn.
+        if Intent.model_validate(state["intent"]).action == "checkout":
+            await context.call("view_cart", address(context))
+        constraints = RequestConstraints.model_validate(state.get("constraints", {}))
+        quote = await context.call(
+            "preview_order",
+            address(context)
+            | {
+                "constraints": constraints.model_dump(mode="json", exclude_defaults=True),
+            },
+        )
+        pending = await approvals.store_preview(context, quote)
+        await context.emit("order_preview", preview=pending["quote"])
+        total = Decimal(quote["pricing"]["total_paise"]).scaleb(-2)
+        question = language(
+            state,
+            f"Your total is ₹{total:.2f}. Confirm this order?",
+            f"Total ₹{total:.2f} hai. Order confirm karein?",
+        )
+        await context.emit("text_delta", text=question)
+        await context.emit("confirmation_required", stage="checkout", question=question)
+        return {
+            "pending": pending,
+            "answer": question,
+            "next_step": "approval",
+            "messages": [{"role": "assistant", "text": question}],
+        }
+    except ToolFailure as exc:
+        return await failure(state, context, exc)
+
+
+def wait_for_approval(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    pending = state["pending"]
+    decision = interrupt({"stage": pending["stage"]})
+    context = runtime.context
+    assert decision in {"approve", "decline", "change", "ambiguous", "expired"}
+    return {
+        "approval_reply": decision,
+        "message": safe_text(context.data.message),
+        "turn_id": str(context.data.client_message_id),
+        "answer": "",
+        "last_error": None,
+    }
+
+
+async def approve(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    context = runtime.context
+    decision = state["approval_reply"]
+    pending = state["pending"]
+    if decision == "change":
+        await approvals.clear_receipt(context)
+        return {"pending": None, "pending_edit": True, "next_step": "understand"}
+    if decision == "ambiguous":
+        question = "Please reply yes to approve the current preview, or no to decline."
+        await context.emit("text_delta", text=question)
+        await context.emit("confirmation_required", stage=pending["stage"], question=question)
+        return {"answer": question, "next_step": "approval"}
+    update = {
+        "pending": None,
+        "pending_edit": False,
+        "messages": [{"role": "user", "text": state["message"]}],
+        "next_step": "respond",
+    }
+    if decision in {"decline", "expired"}:
+        await approvals.clear_receipt(context)
+        return update | {
+            "answer": "I left your cart as it is."
+            if decision == "decline"
+            else "That preview expired. Ask for a new checkout preview."
+        }
+    try:
+        record = await approvals.receipt(context, pending["receipt_turn"])
+        args = {"confirmation_id": record.confirmation_id}
+        quote = pending["quote"]
+        total = quote["pricing"]["total_paise"]
+        if pending["stage"] == "checkout" and quote["additional_confirmation_required"]:
+            warning = await context.call("confirm_order", args | {"expected_total_paise": total})
+            await approvals.store_warning(context, warning["warning_id"])
+            question = (
+                "This order exceeds ₹2,000. Approve the high-value order in a separate reply?"
+            )
+            await context.emit("text_delta", text=question)
+            await context.emit("confirmation_required", stage="high_value", question=question)
+            return update | {
+                "pending": pending
+                | {"stage": "high_value", "receipt_turn": str(context.data.client_message_id)},
+                "answer": question,
+                "next_step": "approval",
+            }
+        if pending["stage"] == "high_value":
+            approval = await context.call(
+                "confirm_high_value",
+                args
+                | {
+                    "expected_total_paise": total,
+                    "warning_id": record.warning_id,
+                },
+            )
+            args["approval_id"] = approval["approval_id"]
+        order = public_data(await context.call("place_order", args))
+        await approvals.clear_receipt(context)
+        await context.emit("order_placed", order=order)
+        return update | {
+            "last_order": order["id"],
+            "answer": "Your order has been placed.",
+            "constraints": {},
+            "discovery": {},
+            "selected_line": None,
+            "cart_version": None,
+        }
+    except ToolFailure as exc:
+        await approvals.clear_receipt(context)
+        return update | await failure(state, context, exc)
+
+
+async def respond(state: AgentState, runtime: Runtime[Execution]) -> dict:
+    context = runtime.context
+    text = state.get("answer", "")
+    if (
+        state.get("intent", {}).get("action") == "question"
+        and not state.get("approval_reply")
+        and context.model
+        and context.usage.requests < context.settings.agent_max_model_calls
+        and re.fullmatch(r"(?i)(hi|hello|hey|namaste|thanks|thank you)[!. ]*", state["message"])
+    ):
+        # Stream small talk only; commerce facts are composed from tool outputs.
+        streamed = ""
+        pending = ""
+        combined = None
+        context.usage.requests += 1
+        try:
+            async with asyncio.timeout(context.settings.agent_tool_timeout_seconds):
+                async for chunk in context.model.stream(
+                    messages(state, "Give only a short greeting.")
+                ):
+                    combined = chunk if combined is None else combined + chunk
+                    pending += chunk.text
+                    boundary = max(
+                        (i + 1 for i, char in enumerate(pending) if char.isspace()), default=0
+                    )
+                    if boundary:
+                        fragment = safe_text(pending[:boundary])[: 400 - len(streamed)]
+                        pending = pending[boundary:]
+                        if fragment:
+                            await context.emit("text_delta", text=fragment)
+                            streamed += fragment
+                    if len(pending) > 400 or len(streamed) == 400:
+                        pending = ""
+                        break
+            if combined is not None:
+                context.usage.record(combined)
+        except Exception:
+            pending = ""
+        if pending:
+            tail = safe_text(pending)[: 400 - len(streamed)]
+            await context.emit("text_delta", text=tail)
+            streamed += tail
+        if streamed:
+            text = streamed
+        elif text:
+            await context.emit("text_delta", text=text)
+    elif text:
+        await context.emit("text_delta", text=text)
+    return {
+        "messages": [{"role": "assistant", "text": text}],
+        "tool_count": context.usage.tools,
+        "model_count": context.usage.requests,
+        "retries": context.usage.retries,
+        "pending_edit": False,
+        "approval_reply": None,
+    }
+
+
+def next_step(state: AgentState) -> Literal["preview", "approval", "respond", "understand"]:
+    return state.get("next_step", "respond")
+
+
+def compile_graph(checkpointer):
+    graph = StateGraph(AgentState, context_schema=Execution)
+    graph.add_node("understand", understand)
+    graph.add_node("execute", execute)
+    graph.add_node("preview", preview)
+    graph.add_node("approval", wait_for_approval)
+    graph.add_node("authorize", approve)
+    graph.add_node("respond", respond)
+    graph.add_edge(START, "understand")
+    graph.add_edge("understand", "execute")
+    graph.add_conditional_edges("execute", next_step)
+    graph.add_conditional_edges("preview", next_step)
+    graph.add_edge("approval", "authorize")
+    graph.add_conditional_edges("authorize", next_step)
+    graph.add_edge("respond", END)
+    return graph.compile(checkpointer=checkpointer)
+
+
+def approval_decision(state: AgentState, message: str) -> str:
+    pending = state.get("pending")
+    if pending and datetime.fromisoformat(pending["quote"]["expires_at"]) <= utc_now():
+        return "change" if consent(message) == "change" else "expired"
+    return consent(message)

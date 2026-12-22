@@ -55,7 +55,7 @@ class MCPAuthentication:
             if factory is None:
                 raise HTTPException(503)
             async with factory() as db:
-                user = await resolve_bearer_token(db, credential)
+                user = await resolve_bearer_token(db, credential, allow_agent=True)
         except HTTPException as exc:
             headers = {"Cache-Control": "no-store"}
             if exc.status_code == 401:

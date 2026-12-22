@@ -2,7 +2,7 @@
 
 Twiggy Genie is an India AI Open Round 2 project for food ordering through text, voice, and external MCP clients. Phase 2 adds browser sign-in, profile and address management, MCP credential management, and competition evaluation identities. The React landing screen and FastAPI infrastructure checks remain available.
 
-Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md). Phase 6 adds the official [MCP server](docs/MCP_SETUP.md). Phase 7 adds [hybrid search](docs/SEARCH_DESIGN.md) and [personalized recommendations](docs/RECOMMENDATIONS.md), with optional local CPU embeddings and database fallback. Conversational ordering remains a later phase.
+Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md). Phase 6 adds the official [MCP server](docs/MCP_SETUP.md). Phase 7 adds [hybrid search](docs/SEARCH_DESIGN.md) and [personalized recommendations](docs/RECOMMENDATIONS.md), with optional local CPU embeddings and database fallback. Phase 8 adds the backend conversational agent with persistent threads and streamed checkout. See the [agent architecture](docs/AGENT_ARCHITECTURE.md), [chat API](docs/CHAT_STREAMING.md), and [model configuration](docs/LLM_CONFIGURATION.md).
 
 ## Competition MCP contract
 
@@ -51,7 +51,7 @@ uv run --directory backend --no-sync alembic upgrade head
 ```
 
 ```powershell
-uv run --directory backend --no-sync uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 --reload --no-access-log --no-proxy-headers
+uv run --directory backend --no-sync uvicorn app.main:create_app --factory --loop app.core.event_loop:selector_loop --host 127.0.0.1 --port 8000 --reload --no-access-log --no-proxy-headers
 ```
 
 ```powershell

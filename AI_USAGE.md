@@ -78,3 +78,10 @@ Codex implemented lexical retrieval, local CPU embeddings and pgvector retrieval
 - Live REST and official MCP client checks returned matched dishes and recommendations for an isolated Hyderabad evaluation identity. All 19 tools exposed input and output schemas. The complete backend suite passed 209 tests, including isolated dependency-failure, repeat indexing, private history and collaborative-support checks.
 - The independently reviewed 14-case fixture measured PostgreSQL, Elasticsearch, genuine E5 semantic search and hybrid search with zero constraint violations. Hybrid matched semantic Precision@5 of 0.9455 and returned empty results in all three no-result cases. Benchmark methodology and results are recorded in `docs/SEARCH_BENCHMARKS.md`.
 - Genuine multilingual E5-small embeddings were generated on CPU for all 3,000 dishes. The model weights matched the upstream SHA-256. Persisted vectors were verified for dimensions, unit norm and source hashes. An incremental repeat regenerated zero rows.
+## Phase 8 conversational agent
+
+Codex assisted with graph design, native model adapter integration, MCP delegation, persistent chat state, checkout policy, and automated tests. The test model injects scripted native calls to exercise the graph and policies with the actual MCP server and PostgreSQL. Live Gemini conversation quality and provider usage remain unverified. No paid provider requests were sent during this phase.
+
+The Phase 8 verification passed 28 targeted tests, including reconnect and replay, restart recovery, two-stage checkout, profile filtering, completed-order reordering and the eight official injected restaurant fixtures. Alembic passed upgrade, downgrade and metadata consistency checks in a disposable PostgreSQL schema. The Gemini client and native declaration were checked offline.
+
+The full backend run recorded 233 passes and one evaluation rate-limit failure at a minute boundary. Codex fixed the window rollover and added a regression for delayed requests. The subsequent identity module run passed all 34 tests. Ruff, Compose validation and the dependency lock check passed.

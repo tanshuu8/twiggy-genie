@@ -72,6 +72,8 @@ Phase 5 shares dietary and allergen predicates across discovery, cart edits, and
 
 Phase 7 adds Elasticsearch lexical search, exact pgvector retrieval with optional local CPU embeddings, rank fusion and bounded caching. PostgreSQL eligibility scopes candidate retrieval and is reapplied during hydration. Recommendations use reviewed catalogue attributes, contextual meal periods, the authenticated user's delivered history, and minimum-support co-occurrences. Optional service outages retain SQL search and commerce. See [search design](docs/SEARCH_DESIGN.md) and [recommendations](docs/RECOMMENDATIONS.md).
 
+Phase 8 adds an authenticated chat API, a LangGraph workflow, and PostgreSQL checkpoints. The graph reaches commerce through the existing Streamable HTTP MCP server using a scoped per-turn credential. Checkout uses server-side preview receipts and explicit approval across new user turns. See [agent architecture](docs/AGENT_ARCHITECTURE.md) and [chat streaming](docs/CHAT_STREAMING.md).
+
 ## Trade-offs
 
 A single Python application keeps deployment and transaction boundaries straightforward for one developer. PostgreSQL remains the source of truth. Redis and Elasticsearch add specialized capabilities and independent availability concerns. The health API reports those concerns explicitly. The starter browser application focuses on verifying the connection to FastAPI while the ordering workflows are developed.

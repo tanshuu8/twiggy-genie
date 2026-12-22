@@ -26,7 +26,7 @@ from app.models.identity import (
     UserProfile,
     utc_now,
 )
-from app.services import evaluation
+from app.services import auth_limits, evaluation
 from app.services.accounts import SESSION_COOKIE, token_digest
 
 pytestmark = pytest.mark.asyncio
@@ -504,3 +504,18 @@ async def test_evaluation_rate_limit_is_shared(identity_app: FastAPI) -> None:
         assert (await second.post("/api/eval/token", json=EVALUATION)).status_code == 200
         response = await first.post("/api/eval/token", json=EVALUATION)
         assert response.status_code == 429 and int(response.headers["Retry-After"]) > 0
+
+
+async def test_evaluation_rate_limit_counts_delayed_request_in_newer_window(
+    identity_app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity_app.state.settings.auth_eval_rate_limit = 2
+    boundary = utc_now().replace(second=0, microsecond=0)
+    instant = boundary
+    monkeypatch.setattr(auth_limits, "utc_now", lambda: instant)
+    async with browser(identity_app) as client:
+        assert (await client.post("/api/eval/token", json=EVALUATION)).status_code == 200
+        instant = boundary - timedelta(milliseconds=25)
+        assert (await client.post("/api/eval/token", json=EVALUATION)).status_code == 200
+        instant = boundary
+        assert (await client.post("/api/eval/token", json=EVALUATION)).status_code == 429
