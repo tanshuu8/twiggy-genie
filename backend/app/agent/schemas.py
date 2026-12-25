@@ -34,6 +34,7 @@ type EventName = Literal[
     "text_delta",
     "recommendations",
     "cart_updated",
+    "cart_switch_required",
     "order_preview",
     "confirmation_required",
     "clarification_required",

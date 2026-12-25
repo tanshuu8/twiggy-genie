@@ -13,11 +13,15 @@ from pydantic import ValidationError
 
 from app.agent import approvals
 from app.agent.constraints import (
+    CHEAPER,
     HINGLISH,
+    REFINE_DISCOVERY,
     authorized_mutation,
     consent,
     extract_explicit,
+    local_discovery,
     local_intent,
+    quantity_value,
     words,
 )
 from app.agent.execution import Execution
@@ -33,7 +37,7 @@ DISCOVERY = {"discover", "menu", "recommend", "similar"}
 EDITS = {"add", "quantity", "remove", "replace", "clear"}
 FOLLOWUP = re.compile(
     r"^(?:show more|more|something cheaper|something less spicy|something similar|same restaurant|"
-    r"add .*one|.+ wala add karo|actually |make it |swap |remove |yes[, ]+but)"
+    r"add .*one|.+ wala add karo|actually |make it |swap |replace |remove |yes[, ]+but)"
 )
 FAILURES = {
     "allergen_conflict": "That option conflicts with an allergen restriction.",
@@ -44,6 +48,10 @@ FAILURES = {
     "budget_exceeded": "That would exceed your current budget.",
     "restaurant_unavailable": "That restaurant is currently unavailable.",
     "confirmation_stale": "The preview changed. Ask for a new checkout preview.",
+    "different_restaurant": (
+        "I kept your cart. Use the dish's Add button to review a restaurant switch, "
+        "or pick something from your current restaurant."
+    ),
     "confirmation_expired": "That preview expired. Ask for a new checkout preview.",
     "confirmation_consumed": "That approval was already used. Check order history.",
     "mutation_outcome_unknown": (
@@ -90,6 +98,21 @@ async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
     context = runtime.context
     clean = words(state["message"])
     intent = local_intent(clean, pending_edit=bool(state.get("pending_edit")))
+    refine = (
+        state.get("intent", {}).get("action") in DISCOVERY
+        and REFINE_DISCOVERY.fullmatch(clean) is not None
+    )
+    if refine:
+        intent = Intent(action="discover")
+    elif intent is None:
+        intent = local_discovery(clean)
+    prior = Intent.model_validate(state["intent"]) if state.get("clarify") else None
+    if prior and prior.action == "quantity" and prior.quantity is None:
+        quantity = quantity_value(clean) or (
+            intent.quantity if intent and intent.action == "quantity" else None
+        )
+        if quantity is not None:
+            intent = prior.model_copy(update={"quantity": quantity})
     if intent is None and context.model is not None:
         try:
             parsed = await context.infer(
@@ -116,22 +139,32 @@ async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
         elif re.search(r"\b(menu)\b", clean):
             intent = Intent(action="menu", reference=clean[:100])
         elif re.search(r"\b(recommend|suggest|kuch)\b", clean):
-            intent = Intent(action="recommend")
-        elif re.search(r"\b(find|show|search|dosa|biryani|paneer)\b", clean):
-            query = re.sub(r"^(?:please )?(?:find|show|search(?: for)?)\s+", "", clean)[:100]
-            intent = Intent(action="discover", query=query if len(query.split()) <= 3 else None)
+            intent = Intent(action="recommend", cuisine="Healthy" if "healthy" in clean else None)
         else:
-            intent = Intent(action="question")
-    if state.get("clarify") and intent.action == "question" and len(clean.split()) <= 8:
-        prior = Intent.model_validate(state.get("intent", {"action": "question"}))
+            intent = local_discovery(clean) or Intent(action="question")
+    if prior and intent.action == "question" and len(clean.split()) <= 8:
         if prior.action in {"menu", "track", "similar"}:
             intent = prior.model_copy(update={"reference": clean[:100]})
-        elif prior.action in EDITS | {"cancel"}:
+        elif prior.action in EDITS | {"cancel"} and not (
+            prior.action == "quantity" and prior.quantity is None
+        ):
             # Carry the earlier human mutation request only into this bounded reference reply.
             intent = prior.model_copy(update={"reference": clean[:100]})
     intent = extract_explicit(clean, intent)
-    carry = bool(FOLLOWUP.search(clean)) or (
-        bool(state.get("clarify")) and intent.action == state.get("intent", {}).get("action")
+    cheaper = CHEAPER.fullmatch(clean) is not None
+    replying = prior is not None and intent.action == prior.action
+    carry = (
+        refine
+        or cheaper
+        or bool(FOLLOWUP.search(clean))
+        or replying
+        or intent.action
+        in {
+            "cart",
+            "track",
+            "history",
+            "cancel",
+        }
     )
     previous = RequestConstraints.model_validate(state.get("constraints", {}))
     constraints = (
@@ -162,7 +195,7 @@ async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
     benchmark = resolve(None, displayed, selected=state.get("selected_dish"))
     if benchmark is None and displayed:
         benchmark = displayed[0]
-    if clean == "something cheaper" or (intent.action == "similar" and "but cheaper" in clean):
+    if cheaper or (intent.action == "similar" and "but cheaper" in clean):
         filters["sort_by"] = "price_asc"
         filters["page"] = 1
         if benchmark and isinstance(benchmark.get("price_paise"), int):
@@ -183,12 +216,13 @@ async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
         "constraints": constraints.model_dump(mode="json"),
         "discovery": filters,
         "answer": "",
+        "next_step": "respond",
         "last_error": None,
         "hinges": bool(HINGLISH.search(clean)) or state.get("hinges", False),
         "user_ref": state["user_ref"],
         "messages": [{"role": "user", "text": state["message"]}],
     }
-    if state.get("clarify") and carry:
+    if replying:
         update["prior_authorized"] = state.get("prior_authorized", False)
     else:
         update["prior_authorized"] = bool(
@@ -306,21 +340,43 @@ async def discovery(state: AgentState, context: Execution, intent: Intent) -> di
         if "query" in params:
             params["q"] = params.pop("query")
         params = {"filters": params}
-    if context.model is not None and name == "search_restaurants":
+    if (
+        context.model is not None
+        and name == "search_restaurants"
+        and not CHEAPER.fullmatch(words(state["message"]))
+    ):
         try:
             declared = context.mcp.declarations({name})
+            # The model may suggest a query. The graph owns all filters and identifiers.
+            for tool in declared:
+                tool["function"]["parameters"] = {
+                    "type": "object",
+                    "properties": {"query": {"type": "string", "maxLength": 100}},
+                    "required": ["query"],
+                    "additionalProperties": False,
+                }
             request = await context.infer(
                 messages(
-                    state, "Choose a short optional catalogue query. Use the offered native tool."
+                    state, 'Call search_restaurants once. Set query to "" unless a dish is named.'
                 ),
                 declared,
             )
             proposed = request.tool_calls[0]
             if proposed["name"] != name:
                 raise ToolFailure("invalid_tool_arguments")
-            context.mcp.validate(name, proposed["args"])
             query = proposed["args"].get("query")
-            if isinstance(query, str) and query.strip() and "query" not in params:
+            if proposed["args"] == {"query": ""}:
+                context.mcp.validate(name, {})
+            else:
+                context.mcp.validate(name, proposed["args"])
+            if (
+                isinstance(query, str)
+                and query.strip()
+                and words(query) in words(state["message"])
+                and "query" not in params
+                and local_discovery(words(state["message"])) is None
+                and REFINE_DISCOVERY.fullmatch(words(state["message"])) is None
+            ):
                 params["query"] = safe_text(query[:100])
         except ToolFailure:
             pass
@@ -391,10 +447,15 @@ async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> di
     params = address(context)
     selected = None
     if action in {"quantity", "remove", "replace"}:
-        if action == "replace" and not intent.reference:
-            intent = intent.model_copy(update={"reference": state["message"]})
+        if not lines:
+            return {"answer": "Your cart is empty."}
         selected = resolve(intent.reference, lines, selected=state.get("selected_line"))
-        if selected is None and len(lines) == 1 and action != "remove":
+        if (
+            selected is None
+            and len(lines) == 1
+            and action == "replace"
+            and intent.max_spice is None
+        ):
             selected = lines[0]
         if selected is None:
             return await ask(context, "Which cart item should I change?")
@@ -402,7 +463,12 @@ async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> di
     if action == "clear":
         name, params = "clear_cart", {"confirm_clear": True}
     elif action == "remove":
-        name, params = "remove_from_cart", {"item_id": params["item_id"]}
+        assert selected is not None
+        if intent.quantity == 1 and selected["quantity"] > 1:
+            name = "update_cart_item"
+            params["quantity"] = selected["quantity"] - 1
+        else:
+            name, params = "remove_from_cart", {"item_id": params["item_id"]}
     elif action == "quantity":
         if not intent.quantity:
             return await ask(context, "What quantity should I set?")
@@ -426,6 +492,23 @@ async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> di
             query.pop("city", None)
             query.pop("cuisine", None)
             query.pop("query", None)
+            query["page"] = 1
+            if intent.max_spice is not None:
+                query.pop("min_spice", None)
+                menu = public_data(
+                    await context.call(
+                        "get_menu",
+                        address(context)
+                        | {"restaurant_id": cart["restaurant"]["id"], "page_size": 100},
+                    )
+                )["items"]
+                current = next((dish for dish in menu if dish["id"] == selected["dish_id"]), None)
+                if current is None or current["spice_level"] == 0:
+                    return {"answer": "I couldn't verify a milder replacement at this restaurant."}
+                ceiling = current["spice_level"] - 1
+                if not re.search(r"\bless spicy\b", words(state["message"])):
+                    ceiling = min(ceiling, intent.max_spice)
+                query["max_spice"] = ceiling
             alternatives = public_data(await context.call("get_menu", query))["items"]
             alternatives = [dish for dish in alternatives if dish["id"] != selected["dish_id"]]
             if not alternatives:
@@ -437,6 +520,27 @@ async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> di
                     state, context, intent.model_copy(update={"action": "discover"})
                 )
             return await ask(context, "Which displayed dish should I use?")
+        restaurant = cart.get("restaurant")
+        if (
+            action == "add"
+            and cart.get("id")
+            and lines
+            and restaurant
+            and restaurant["id"] != target["restaurant_id"]
+        ):
+            await context.emit(
+                "cart_switch_required",
+                dish_id=target["id"],
+                dish_name=target["name"],
+                quantity=intent.quantity or 1,
+                constraints=constraints.model_dump(mode="json", exclude_defaults=True),
+                cart_id=cart["id"],
+                cart_version=cart["version"],
+                restaurant_name=restaurant["name"],
+                item_count=sum(line["quantity"] for line in lines),
+                **address(context),
+            )
+            return {"answer": "This dish is from another restaurant. Review the switch to add it."}
         name = "add_to_cart" if action == "add" else "replace_cart_item"
         params["dish_id"] = target["id"]
         if intent.quantity:
@@ -513,9 +617,12 @@ async def execute(state: AgentState, runtime: Runtime[Execution]) -> dict:
         if action == "cart":
             cart = public_data(await context.call("view_cart", address(context)))
             await context.emit("cart_updated", cart=cart)
+            total = Decimal(cart["pricing"]["total_paise"]).scaleb(-2)
             return {
                 "cart_version": cart["version"],
-                "answer": "Here is your cart." if cart["items"] else "Your cart is empty.",
+                "answer": f"Your cart total is ₹{total:.2f}."
+                if cart["items"]
+                else "Your cart is empty.",
             }
         if action == "usual":
             result = public_data(await context.call("get_usual_order"))
@@ -539,6 +646,8 @@ async def execute(state: AgentState, runtime: Runtime[Execution]) -> dict:
                 }
             if action == "cancel":
                 orders = [row for row in orders if row["status"] in {"PLACED", "ACCEPTED"}]
+                if not orders:
+                    return {"answer": "You don't have any orders that can still be cancelled."}
                 cart = public_data(await context.call("view_cart", address(context)))
                 if "order" not in state["message"].casefold() and cart["items"]:
                     return await ask(

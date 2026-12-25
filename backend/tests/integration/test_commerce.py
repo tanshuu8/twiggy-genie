@@ -267,6 +267,40 @@ async def test_invalid_quantity_and_client_overrides(commerce: tuple, data: dict
     assert (await api.get("/api/cart", headers=auth)).json()["items"] == []
 
 
+async def test_switch_restaurant_requires_current_cart_and_preserves_failed_edits(
+    commerce: tuple,
+) -> None:
+    api, _ = commerce
+    auth, _ = await browser(api)
+    await add(api, auth, dish_id="D9611")
+    original = await add(api, auth, dish_id="D9612")
+    path = "/api/cart/switch-restaurant"
+    payload = {"cart_id": original["id"], "cart_version": original["version"], "dish_id": "D9621"}
+    assert (await api.post(path, json=payload)).status_code == 403
+    rejected = await api.post(path, headers=auth, json={**payload, "dish_id": "D9631"})
+    assert rejected.status_code == 409
+    assert rejected.json()["error"]["code"] == "restaurant_unavailable"
+    same = await api.post(path, headers=auth, json={**payload, "dish_id": "D9611"})
+    assert same.status_code == 409 and same.json()["error"]["code"] == "same_restaurant"
+    assert (await api.get("/api/cart")).json() == original
+
+    current = await add(api, auth, dish_id="D9612")
+    stale = await api.post(path, headers=auth, json=payload)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "cart_changed"
+    assert (await api.get("/api/cart")).json() == current
+
+    quote = await preview(api, auth)
+    switched = await api.post(
+        path, headers=auth, json={**payload, "cart_version": current["version"]}
+    )
+    assert switched.status_code == 200, switched.text
+    result = switched.json()
+    assert result["version"] == current["version"] + 1
+    assert result["restaurant"]["id"] == "R962"
+    assert [(item["dish_id"], item["quantity"]) for item in result["items"]] == [("D9621", 1)]
+    assert (await place(api, auth, quote)).json()["error"]["code"] == "confirmation_stale"
+
+
 @pytest.mark.parametrize(
     ("dish_id", "code"),
     [

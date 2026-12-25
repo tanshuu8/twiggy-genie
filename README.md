@@ -4,6 +4,12 @@ Twiggy Genie is an India AI Open Round 2 project for food ordering through text,
 
 Phase 3 adds restaurant discovery, menus, dish lookup, and deterministic profile-aware filters. The official v1 release contains 120 restaurants, 3,000 dishes, and 40 evaluation intents. Phase 4 adds carts, confirmed checkout, order history, cancellation, and a persistent order status simulator. Phase 5 centralizes [commerce guardrails](docs/GUARDRAILS.md). Phase 6 adds the official [MCP server](docs/MCP_SETUP.md). Phase 7 adds [hybrid search](docs/SEARCH_DESIGN.md) and [personalized recommendations](docs/RECOMMENDATIONS.md), with optional local CPU embeddings and database fallback. Phase 8 adds the backend conversational agent with persistent threads and streamed checkout. See the [agent architecture](docs/AGENT_ARCHITECTURE.md), [chat API](docs/CHAT_STREAMING.md), and [model configuration](docs/LLM_CONFIGURATION.md).
 
+Phase 9 adds the customer frontend with sign-in, guided profile setup, persistent Genie chat, restaurant discovery, a shared cart, checkout and order tracking. See the [frontend guide](docs/FRONTEND.md).
+
+Phase 10 adds optional English voice ordering and response playback in Genie chat, plus live order tracking from the simulator. Text remains the default. Voice uses the browser's speech APIs and shares the same cart, conversation and checkout approvals. See [voice and tracking](docs/VOICE_AND_TRACKING.md).
+
+Genie's default LLM is Groq GPT-OSS 120B. See [model configuration and verification](docs/LLM_CONFIGURATION.md) for Free Tier setup and the optional GPT-OSS 20B benchmark model.
+
 ## Competition MCP contract
 
 Request an isolated evaluation identity with `POST /api/eval/token`.
@@ -29,7 +35,7 @@ Connect to `http://127.0.0.1:8000/mcp` using Streamable HTTP and the header `Aut
 
 - Backend uses Python 3.12, FastAPI, Uvicorn, Pydantic Settings, SQLAlchemy 2 async, asyncpg, Alembic, redis-py, and HTTPX for Elasticsearch readiness.
 - Infrastructure uses PostgreSQL 16 with pgvector, Redis, and optional Elasticsearch.
-- Frontend uses React, Vite, strict TypeScript, Tailwind CSS, React Router, TanStack Query, Lucide, and Framer Motion. Zustand is available for later client state. UI components follow shadcn-compatible local composition and class merging.
+- Frontend uses React, Vite, strict TypeScript, Tailwind CSS, React Router, TanStack Query, Zustand, Lucide and Framer Motion. TanStack Query owns server state and Zustand handles appearance and layout controls.
 - Verification uses pytest, pytest-asyncio, HTTPX, Ruff, ESLint, TypeScript, and GitHub Actions.
 
 ## Windows local development
@@ -59,7 +65,7 @@ Set-Location frontend
 npm.cmd run dev
 ```
 
-Open [the frontend](http://localhost:5173), [API docs](http://localhost:8000/docs), [liveness](http://localhost:8000/api/health), or [readiness](http://localhost:8000/api/ready). Use the same hostname for the browser and API so the cookie works. The landing screen checks liveness. Readiness returns HTTP 503 when PostgreSQL is missing or unreachable. It returns HTTP 200 with `degraded` when PostgreSQL is reachable and an optional dependency is missing or unreachable.
+Open [the frontend](http://localhost:5173), [API docs](http://localhost:8000/docs), [liveness](http://localhost:8000/api/health), or [readiness](http://localhost:8000/api/ready). The frontend opens at sign-in and restores active sessions before rendering the workspace. Apply the current Alembic head before starting the backend. Use the same hostname for the browser and API so the cookie works. Readiness returns HTTP 503 when PostgreSQL is missing or unreachable. It returns HTTP 200 with `degraded` when PostgreSQL is reachable and an optional dependency is missing or unreachable.
 
 ## Docker development
 

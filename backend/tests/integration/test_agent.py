@@ -28,7 +28,7 @@ pytestmark = pytest.mark.asyncio
 
 
 class ModelDouble:
-    """Scripted native tool calls. This fixture does not evaluate Gemini understanding."""
+    """Scripted native tool calls for deterministic graph tests."""
 
     provider = "test_double"
     name = "scripted"
@@ -90,7 +90,13 @@ async def conversation(api: httpx.AsyncClient, auth: dict) -> str:
 
 
 async def turn(
-    api: httpx.AsyncClient, auth: dict, thread: str, message: str, key: str | None = None
+    api: httpx.AsyncClient,
+    auth: dict,
+    thread: str,
+    message: str,
+    key: str | None = None,
+    *,
+    mode: str = "text",
 ) -> list[dict]:
     result = await api.post(
         "/api/chat/stream",
@@ -100,6 +106,7 @@ async def turn(
             "conversation_id": thread,
             "client_message_id": key or str(uuid4()),
             "message": message,
+            "input_mode": mode,
         },
     )
     assert result.status_code == 200, result.text
@@ -213,6 +220,54 @@ async def test_checkout_interrupts_then_resumes(
     assert "order_placed" not in event_names(await turn(api, auth, thread, "Yes"))
 
 
+async def test_chat_refreshes_checkout_after_a_cart_change(chat: tuple) -> None:
+    api, _, _ = chat
+    auth = await identity(api)
+    cart = await add(api, auth)
+    thread = await conversation(api, auth)
+    first = await turn(api, auth, thread, "Checkout")
+    assert payload(first, "message_end")["status"] == "paused"
+    response = await api.patch(
+        "/api/cart/items/" + cart["items"][0]["id"], headers=auth, json={"quantity": 2}
+    )
+    assert response.status_code == 200
+    refreshed = await turn(api, auth, thread, "Checkout")
+    assert payload(refreshed, "order_preview")["preview"]["pricing"]["total_paise"] == 100000
+    assert payload(refreshed, "message_end")["status"] == "paused"
+    assert (await api.get("/api/orders", headers=auth)).json()["total"] == 0
+
+
+async def test_voice_and_text_share_approval_and_cart(chat: tuple) -> None:
+    api, app, _ = chat
+    app.state.chat.model = None
+    auth = await identity(api)
+    thread = await conversation(api, auth)
+    await turn(api, auth, thread, "Show menu for R961", mode="voice")
+    added = payload(await turn(api, auth, thread, "Add the first one"), "cart_updated")
+    updated = payload(await turn(api, auth, thread, "Make it five", mode="voice"), "cart_updated")
+    assert updated["cart"]["items"][0]["id"] == added["cart"]["items"][0]["id"]
+    assert updated["cart"]["items"][0]["quantity"] == 5
+    checkout = await turn(api, auth, thread, "Checkout")
+    assert payload(checkout, "confirmation_required")["stage"] == "checkout"
+    assert payload(checkout, "order_preview")["preview"]["pricing"]["total_paise"] > 200000
+    ambiguous = await turn(api, auth, thread, "Yes maybe", mode="voice")
+    assert payload(ambiguous, "confirmation_required")["stage"] == "checkout"
+    high = await turn(api, auth, thread, "Yes, place the order", mode="voice")
+    assert payload(high, "confirmation_required")["stage"] == "high_value"
+    assert (await api.get("/api/orders", headers=auth)).json()["total"] == 0
+    assert "order_placed" in event_names(await turn(api, auth, thread, "Yes", mode="voice"))
+    detail = (await api.get(f"/api/chat/conversations/{thread}", headers=auth)).json()
+    assert [item["input_mode"] for item in detail["turns"]] == [
+        "voice",
+        "text",
+        "voice",
+        "text",
+        "voice",
+        "voice",
+        "voice",
+    ]
+
+
 async def test_ambiguous_confirmation_and_remove_edit(chat: tuple) -> None:
     api, _, _ = chat
     auth = await identity(api)
@@ -262,12 +317,16 @@ async def test_menu_preserves_profile_restrictions(chat: tuple, diet: str) -> No
         assert any(dish["veg_type"] == "egg" for dish in dishes)
 
 
-async def test_replacement_missing_restaurant_and_no_match(chat: tuple) -> None:
+async def test_replacement_missing_restaurant_and_no_match(
+    chat: tuple, identity_db: AsyncEngine
+) -> None:
     api, _, _ = chat
+    async with async_sessionmaker(identity_db).begin() as db:
+        await db.execute(update(Dish).where(Dish.id == "D9611").values(spice_level=4))
     auth = await identity(api)
     thread = await conversation(api, auth)
     await add(api, auth)
-    swapped = await turn(api, auth, thread, "Swap paneer for something less spicy")
+    swapped = await turn(api, auth, thread, "Swap Synthetic D9611 for something less spicy")
     assert payload(swapped, "cart_updated")["cart"]["items"][0]["dish_id"] != "D9611"
     strict = await turn(api, auth, thread, "Find something spicy under 1 within 1 minute")
     assert "recommendations" not in event_names(strict)
@@ -276,6 +335,109 @@ async def test_replacement_missing_restaurant_and_no_match(chat: tuple) -> None:
     assert "recommendations" not in event_names(more)
     missing = await turn(api, auth, thread, "Show menu for nonexistent restaurant")
     assert "clarification_required" in event_names(missing)
+
+
+async def test_deterministic_conversation_and_fresh_approval(
+    chat: tuple, identity_db: AsyncEngine
+) -> None:
+    api, app, model = chat
+    app.state.chat.model = None
+    async with async_sessionmaker(identity_db).begin() as db:
+        for dish_id, price, spice, rating in [
+            ("D9611", 19000, 4, 5.0),
+            ("D9612", 12000, 1, 4.9),
+            ("D9621", 16000, 4, 4.8),
+        ]:
+            await db.execute(
+                update(Dish)
+                .where(Dish.id == dish_id)
+                .values(price_paise=price, spice_level=spice, rating=rating)
+            )
+    auth, _ = await browser(api)
+    thread = await conversation(api, auth)
+    under = payload(await turn(api, auth, thread, "I need food under 300"), "recommendations")
+    assert under["dishes"] and all(dish["price_paise"] < 30000 for dish in under["dishes"])
+    spicy = payload(
+        await turn(api, auth, thread, "Something spicy and vegetarian within 30 minutes"),
+        "recommendations",
+    )
+    assert len(spicy["dishes"]) == 2
+    assert all(
+        dish["veg_type"] == "veg" and dish["spice_level"] >= 3 and dish["eta_minutes"] <= 30
+        for dish in spicy["dishes"]
+    )
+    cheaper = payload(await turn(api, auth, thread, "Show me something cheaper"), "recommendations")
+    assert cheaper["dishes"] and all(
+        dish["price_paise"] < spicy["dishes"][0]["price_paise"]
+        and dish["spice_level"] >= 3
+        and dish["veg_type"] == "veg"
+        and dish["eta_minutes"] <= 30
+        for dish in cheaper["dishes"]
+    )
+    spicy = payload(
+        await turn(api, auth, thread, "Something spicy and vegetarian within 30 minutes"),
+        "recommendations",
+    )
+    # A cart from another restaurant is preserved until the customer explicitly switches.
+    other = next(
+        dish["id"]
+        for dish in spicy["dishes"]
+        if dish["restaurant_id"] != spicy["dishes"][1]["restaurant_id"]
+    )
+    original = await add(api, auth, dish_id=other)
+    offered = await turn(api, auth, thread, "Add the second one")
+    review = payload(offered, "cart_switch_required")
+    assert (
+        review["dish_id"] == spicy["dishes"][1]["id"]
+        and review["cart_version"] == original["version"]
+    )
+    assert "cart_updated" not in event_names(offered)
+    assert "order_placed" not in event_names(await turn(api, auth, thread, "Yes"))
+    assert (await api.get("/api/cart")).json() == original
+    request = {
+        key: review[key]
+        for key in ("dish_id", "quantity", "cart_id", "cart_version", "constraints")
+    }
+    switched = await api.post("/api/cart/switch-restaurant", headers=auth, json=request)
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["items"][0]["dish_id"] == review["dish_id"]
+    await api.delete("/api/cart", headers=auth)
+    # Use the restaurant whose fixture includes a milder alternative.
+    menu = payload(await turn(api, auth, thread, "Show menu for R961"), "recommendations")
+    index = next(i for i, dish in enumerate(menu["dishes"]) if dish["id"] == "D9611")
+    ordinal = ("first", "second", "third", "fourth", "fifth")[index]
+    added = payload(await turn(api, auth, thread, f"Add the {ordinal} one"), "cart_updated")
+    assert added["cart"]["items"][0]["dish_id"] == "D9611"
+    doubled = payload(await turn(api, auth, thread, "Make it two"), "cart_updated")
+    assert doubled["cart"]["items"][0]["quantity"] == 2
+    replaced = payload(
+        await turn(api, auth, thread, "Replace it with something less spicy"), "cart_updated"
+    )
+    assert [(line["dish_id"], line["quantity"]) for line in replaced["cart"]["items"]] == [
+        ("D9612", 2)
+    ]
+    reduced = payload(await turn(api, auth, thread, "Actually remove one"), "cart_updated")
+    assert reduced["cart"]["items"][0]["quantity"] == 1
+    total = await turn(api, auth, thread, "What's my total?")
+    assert payload(total, "cart_updated")["cart"]["pricing"] == reduced["cart"]["pricing"]
+    first = payload(await turn(api, auth, thread, "Checkout"), "order_preview")["preview"]
+    edit = await turn(api, auth, thread, "Yes, but change the quantity")
+    assert payload(edit, "clarification_required")["question"] == "What quantity should I set?"
+    refreshed = await turn(api, auth, thread, "two")
+    second = payload(refreshed, "order_preview")["preview"]
+    assert first["cart_version"] < second["cart_version"] and second["items"][0]["quantity"] == 2
+    assert (await api.get("/api/orders")).json()["total"] == 0
+    order = payload(await turn(api, auth, thread, "Yes"), "order_placed")["order"]
+    cancelled = payload(await turn(api, auth, thread, "Cancel my order"), "order_status")["order"]
+    assert cancelled["id"] == order["id"] and cancelled["status"] == "CANCELLED"
+    hinglish = payload(
+        await turn(api, auth, thread, "Bhai kuch spicy veg dikhao"), "recommendations"
+    )
+    assert hinglish["recommendations"] and all(
+        row["dish"]["veg_type"] == "veg" and row["dish"]["spice_level"] >= 3
+        for row in hinglish["recommendations"]
+    )
+    assert model.calls == []
 
 
 async def test_model_stream_and_unsafe_tool_proposal(chat: tuple) -> None:

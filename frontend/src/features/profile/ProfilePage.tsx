@@ -5,6 +5,7 @@ import { useNavigate } from 'react-router'
 
 import { errorMessage, sessionKey, useAccountSession } from '@/features/auth/session'
 import { api } from '@/services/api'
+import { refreshFoodQueries } from '@/components/layout/sessionData'
 import { catalogueAllergens, cities, cuisines, diets, type BrowserSession, type City,
   type Cuisine, type Diet, type Profile } from '@/types/api'
 
@@ -48,7 +49,7 @@ function ProfileEditor({ profile, identity, onboarding }: EditorProps) {
       full_name: String(fields.get('name') ?? ''),
       city: fields.get('city') as City,
       diet: fields.get('diet') as Diet,
-      budget: String(fields.get('budget') ?? ''),
+      budget: String(fields.get('budget') ?? '') || null,
       allergens: additional ? [...allergens, additional] : allergens,
       preferred_spice_level: spice ? Number(spice) : null,
       preferred_cuisines: fields.getAll('cuisine') as Cuisine[],
@@ -64,6 +65,7 @@ function ProfileEditor({ profile, identity, onboarding }: EditorProps) {
       setAllergens(next.allergens)
       setCustom('')
       setSaved(true)
+      void refreshFoodQueries(client, identity.user.id)
       if (onboarding) navigate('/addresses', { replace: true })
     } catch (err) {
       setError(errorMessage(err))

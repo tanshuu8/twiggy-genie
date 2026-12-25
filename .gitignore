@@ -42,6 +42,8 @@ Thumbs.db
 # Untracked dataset and evaluation inputs/outputs
 /data/raw/*
 !/data/raw/.gitkeep
+/data/processed/*
+!/data/processed/.gitkeep
 *.zip
 *.tar
 *.tar.gz

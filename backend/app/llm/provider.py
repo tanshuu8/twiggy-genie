@@ -15,9 +15,13 @@ class Model(Protocol):
     def stream(self, messages: list[BaseMessage]) -> AsyncIterator[AIMessage]: ...
 
 
-def configured_model(settings: Settings) -> Model | None:
-    if settings.llm_provider != "gemini" or settings.gemini_api_key is None:
-        return None
-    from app.llm.gemini import Gemini
+class ModelUnavailable(Exception):
+    """Provider failure that should fall back without retrying."""
 
-    return Gemini(settings)
+
+def configured_model(settings: Settings) -> Model | None:
+    if settings.llm_provider != "groq" or settings.groq_api_key is None:
+        return None
+    from app.llm.groq import Groq
+
+    return Groq(settings)

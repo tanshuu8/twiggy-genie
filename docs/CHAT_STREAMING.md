@@ -36,6 +36,7 @@ data: {"event":"tool_start","data":{"name":"search_restaurants","summary":"Searc
 | `text_delta` | A text fragment to append |
 | `recommendations` | Ordered restaurant or dish cards, recommendations, or usual-order information |
 | `cart_updated` | A cart snapshot from MCP |
+| `cart_switch_required` | Dish and quantity, current cart ID and version, restaurant name and item count, and request restrictions for the switch review |
 | `order_preview` | The quote to display with the exact cart and total |
 | `confirmation_required` | Approval stage and question. Reply through a new `/stream` turn. |
 | `clarification_required` | A focused question to answer in the same conversation |
@@ -44,5 +45,7 @@ data: {"event":"tool_start","data":{"name":"search_restaurants","summary":"Searc
 | `message_end` | Turn status and optional model and tool usage |
 
 A disconnected browser can replay the turn from event ID 1 using the same request. Deduplicate by event ID on the client. An active competing turn or a reused ID with different input returns HTTP `409` before streaming. If a worker stops during a mutation, the original turn becomes interrupted and remains replayable. Check the cart or order status before making another write. A paused checkout can resume after a worker restart. Blank lines terminate frames and `: keep-alive` comments can be ignored.
+
+The browser restores the stored turn once it reaches a terminal status, including after a stopped stream. A restaurant switch proposal leaves the cart untouched. The signed-in browser sends a separate CSRF-protected request to `POST /api/cart/switch-restaurant` only when the customer selects **Switch and add**. The commerce service checks the original cart version and evaluates the replacement before committing it. A chat reply of “Yes” cannot execute a restaurant switch.
 
 When Gemini is enabled, greeting text streams progressively. Commerce text and cards are rendered from validated MCP results, including prices and approval stages.

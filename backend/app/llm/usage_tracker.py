@@ -17,6 +17,7 @@ class Usage:
     outputs: int = 0
     cached: int | None = None
     reasoning: int | None = None
+    native_tools: list[str] = field(default_factory=list)
 
     def record(self, result: AIMessage) -> None:
         metadata = result.usage_metadata
@@ -53,6 +54,8 @@ class Usage:
             "provider": provider,
             "model": model,
             "model_requests": self.requests,
+            "model_replies_with_usage": self.replies,
+            "native_tool_calls": self.native_tools,
             "tool_calls": self.tools,
             "retries": self.retries,
             "input_tokens": self.inputs if known else None,

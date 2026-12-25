@@ -157,7 +157,10 @@ async def snapshot(
             raise HTTPException(404)
         if len(restaurants) != 1:
             raise CommerceError(
-                409, "different_restaurant", "A cart can contain dishes from one restaurant."
+                409,
+                "different_restaurant",
+                "This dish is from another restaurant. Keep your cart or confirm a switch.",
+                required_action="review_cart",
             )
         restaurant_id = next(iter(restaurants))
         if operation is not None or lock_catalogue:
@@ -297,6 +300,7 @@ class CartOperation:
     quantity: int | None = None
     remove: bool = False
     clear: bool = False
+    switch_from: tuple[UUID, int] | None = None
 
 
 def apply_edit(plan: Plan, operation: CartOperation) -> None:
@@ -341,17 +345,27 @@ async def edit_cart(
     speed: float,
     constraints: RequestConstraints | None = None,
 ) -> CartView:
-    cart = await owner_cart(db, user, lock=True, create=True)
+    switch = operation.switch_from
+    cart = await owner_cart(db, user, lock=True, create=switch is None)
+    if switch is not None and (
+        cart is None or (cart.id, cart.version) != switch or cart.restaurant_id is None
+    ):
+        raise CommerceError(
+            409,
+            "cart_changed",
+            "Your cart changed. Review it before switching restaurants.",
+            required_action="refresh_cart",
+        )
     assert cart is not None
     original = await items_in_cart(db, cart)
-    plan = item_plan(original)
+    plan = {} if switch is not None else item_plan(original)
     apply_edit(plan, operation)
     proposed = (
         RequestConstraints()
         if operation.clear
         else RequestConstraints.model_validate(cart.policy_constraints).narrowed(constraints)
     )
-    if operation.clear:
+    if operation.clear or switch is not None:
         cart.budget_revision = None
     view = (
         await snapshot(
@@ -366,6 +380,8 @@ async def edit_cart(
             constraints=proposed,
         )
     ).view
+    if switch is not None and view.restaurant and view.restaurant.id == cart.restaurant_id:
+        raise CommerceError(409, "same_restaurant", "Add the dish to your existing cart.")
     for item_id, row in original.items():
         if item_id not in plan:
             await db.delete(row)

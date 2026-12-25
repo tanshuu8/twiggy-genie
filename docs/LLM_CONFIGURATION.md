@@ -1,31 +1,38 @@
 # Model configuration
 
-Genie uses LangGraph 1.3.5, LangChain Google Gen AI 4.6.1 and the official Google Gemini API when enabled. The configurable default is `gemini-3.8-flash`, listed as stable with function calling and structured output. [Gemini 3.8 Flash model documentation](https://aistudio.google.com/docs/models/gemini-3.8-flash)
+Groq is the default provider. The primary model is `openai/gpt-oss-120b`. `openai/gpt-oss-20b` is an opt-in benchmark model. Supply an authorized Groq key in the ignored root `.env`.
 
-| Setting | Default |
-| --- | --- |
-| `LLM_PROVIDER` | `disabled`. Select `gemini` to enable the provider. |
-| `GEMINI_API_KEY` | Empty. Set an authorized key in the ignored root `.env`. |
-| `LLM_MODEL` | `gemini-3.8-flash` |
-| `LLM_TEMPERATURE` | `0.2` |
-| `AGENT_MAX_MODEL_CALLS`, `AGENT_MAX_TOOL_CALLS` | `5`, `10` per turn |
-| `AGENT_MAX_RETRIES` | `1` retry for safe calls |
-| `AGENT_TIMEOUT_SECONDS`, `AGENT_TOOL_TIMEOUT_SECONDS` | `45`, `8` seconds |
-| `MCP_SERVER_URL` | `http://127.0.0.1:8000/mcp`. Use loopback HTTP or HTTPS. |
-
-The disabled provider supports deterministic commands and constrained discovery. Start PostgreSQL, install the backend lockfile and apply the migration to the intended local database before starting the server. On Windows the native Uvicorn command uses the selector loop required by psycopg. If using Phase 7 local embeddings, add `--extra semantic` to `uv sync`.
-
-```powershell
-docker compose up -d postgres redis elasticsearch
-uv sync --project backend --locked --python 3.12
-uv run --directory backend --no-sync alembic upgrade head
-uv run --directory backend --no-sync uvicorn app.main:create_app --factory --loop app.core.event_loop:selector_loop --host 127.0.0.1 --port 8000 --no-access-log --no-proxy-headers
+```dotenv
+LLM_PROVIDER=groq
+LLM_MODEL=openai/gpt-oss-120b
+LLM_TEMPERATURE=0.2
 ```
 
-Load the catalogue using the existing README ingestion instructions. To verify with a live model after authorization, configure Gemini, restart the local server, and run the opt-in script in the backend directory. It creates an isolated evaluation identity and exercises discovery, ordinal selection and an interrupted checkout. The optional `--place-simulated-order` flag sends a separate approval.
+Set `GROQ_API_KEY` separately in that file. Set `LLM_PROVIDER=disabled` for deterministic local operation. A missing key also leaves deterministic commerce available. Groq receives scoped intent and discovery requests. LangGraph validates tool arguments against the authenticated MCP registry and executes commerce itself. Checkout authorization remains server-controlled. GPT-OSS uses low reasoning effort and excludes reasoning text from provider responses. [Groq reasoning documentation](https://console.groq.com/docs/reasoning)
+
+The SDK disables automatic retries. The graph bounds model and tool requests, retries transient read failures within those bounds, and uses deterministic fallback when the model is unavailable. HTTP 429 puts the adapter on a cooldown using `Retry-After`. Cart and checkout operations retain one-attempt dispatch. The transcript does not expose provider reasoning.
+
+Inspect `message_end.data.usage` for the model, attempts, replies with usage, native function names, MCP calls, token counts and elapsed time. A deterministic fallback is distinguishable from a native function reply. Cost stays null unless explicit rates are configured. The optional rate settings are `LLM_INPUT_USD_PER_MILLION`, `LLM_OUTPUT_USD_PER_MILLION`, and `LLM_CACHED_INPUT_USD_PER_MILLION`.
+
+## Bounded Free Tier verification
+
+Confirm the project and its remaining quota in the [Groq limits dashboard](https://console.groq.com/settings/limits). The preflight checks model visibility and performs one short completion and one native function call. It shows provider usage and quota headers, with zero HTTP retries. Request and token headers expose RPD and TPM. The dashboard supplies project-specific RPM and TPD. [Groq rate-limit definitions](https://console.groq.com/docs/rate-limits)
 
 ```powershell
-uv run --directory backend --no-sync python scripts/verify_agent.py --allow-live-model --city Pune
+uv run --directory backend --no-sync python -m scripts.verify_agent --allow-live-model --preflight
 ```
 
-Provider-reported usage is attached to `message_end` with model requests, retries, tool calls and elapsed time. The estimate applies published input, output and cached-input rates to the reported token counts, divided by one million. Configure `LLM_INPUT_USD_PER_MILLION`, `LLM_OUTPUT_USD_PER_MILLION`, and `LLM_CACHED_INPUT_USD_PER_MILLION` for the selected model and billing tier. Unknown usage and estimates are represented as `null`. Reasoning tokens are reported when the provider reports them. Raw provider responses and prompts are excluded from tracing. [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing)
+Run the representative test against a dedicated seeded local backend with `AGENT_MAX_MODEL_CALLS=1` and `AGENT_MAX_RETRIES=0`. Use two compatible Hyderabad test restaurants at the synthetic delivery coordinates and include at least one milder eligible dish. Use the simulated placement flag only against a disposable database.
+
+```powershell
+uv run --directory backend --no-sync python -m scripts.verify_agent --allow-live-model --representative --url http://127.0.0.1:8002
+```
+
+The authenticated model list included both GPT-OSS models. GPT-OSS 120B completed the text probe in 422 ms with 77 input and 19 output tokens, then returned the native `catalogue_probe` call in 179 ms with 122 input and 36 output tokens. The key's responses reported limits of 100 RPD and 8,000 TPM. Groq's published Free plan values for this model are 10 RPM and 200,000 TPD. Those two project-specific limits were not returned by the API. The alternate model was listed and left available for later benchmarking.
+
+The representative LangGraph run made three successful GPT-OSS 120B requests. Each returned the native `search_restaurants` function. Groq reported 1,333 input tokens and 142 output tokens across the three calls. The discovery turns took 2,015–2,734 ms end to end. The run exercised 17 authenticated MCP calls and placed exactly one isolated simulated order after the revised quote was explicitly approved. Quantity changes, replacement and approval ran through deterministic graph nodes.
+
+Chrome also sent a reviewed, synthetic voice transcript through the existing chat composer. The stored voice turn recorded one actual `search_restaurants` function response with 410 input and 47 output tokens in 1,956 ms end to end. The page rendered the real catalogue cards and MCP trace.
+## Historical Gemini smoke test
+
+On December 25, 2026, one synthetic vegetarian discovery turn attempted two live Gemini 3.8 Flash requests under the user-confirmed Free Tier, with zero retries. Both returned HTTP 504. Gemini returned no native function calls or token usage. The deterministic fallback called the authenticated MCP search successfully and found zero results. The stream reported two model requests, one MCP call, 43,646 ms total duration, and null token counts and estimated cost. The synthetic conversation was deleted.

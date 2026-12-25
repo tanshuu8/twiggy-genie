@@ -3,7 +3,7 @@ import { Copy, KeyRound, X } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
 
 import { errorMessage, useAccountSession } from '@/features/auth/session'
-import { api } from '@/services/api'
+import { api, apiUrl } from '@/services/api'
 import type { TokenMetadata } from '@/types/api'
 
 function tokenStatus(token: TokenMetadata) {
@@ -77,8 +77,13 @@ export function TokensPage() {
 
   return (
     <section>
-      <h1 className="account-title">MCP tokens</h1>
-      <p className="mt-2 text-muted">Manage bearer credentials for the planned MCP connection.</p>
+      <h1 className="account-title">MCP integration</h1>
+      <p className="mt-2 text-muted">Connect an MCP client using Streamable HTTP.</p>
+      <div className="account-card mt-6">
+        <h2>Connection settings</h2>
+        <p className="mt-2 break-all font-mono text-sm">{apiUrl}/mcp</p>
+        <p className="mt-2 text-sm text-muted">Create a token, then set your client's Authorization header to Bearer followed by your token.</p>
+      </div>
       <form className="account-card mt-6" onSubmit={create} aria-label="Create token">
         <fieldset className="flex flex-wrap items-end gap-3" disabled={busy}>
           <label className="account-field min-w-44 flex-1">

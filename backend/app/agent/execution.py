@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent.mcp_client import READS, MCPClient, ToolFailure, public_data
 from app.agent.schemas import ChatEvent, ChatInput, EventName
 from app.core.config import Settings
-from app.llm.provider import Model
+from app.llm.provider import Model, ModelUnavailable
 from app.llm.usage_tracker import Usage
 from app.models.chat import ChatTurn
 
@@ -54,7 +54,13 @@ class Execution:
                 self.usage.record(response)
                 if not response.tool_calls:
                     raise ValueError("Missing native tool call")
+                allowed = {tool["function"]["name"] for tool in declarations}
+                self.usage.native_tools.extend(
+                    call["name"] for call in response.tool_calls if call["name"] in allowed
+                )
                 return response
+            except ModelUnavailable as exc:
+                raise ToolFailure("model_unavailable") from exc
             except Exception as exc:
                 if attempt >= self.settings.agent_max_retries:
                     raise ToolFailure("model_unavailable") from exc

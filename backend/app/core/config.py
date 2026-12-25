@@ -73,9 +73,9 @@ class Settings(BaseSettings):
     eval_token_ttl_seconds: int = Field(default=86400, ge=1, le=604800)
     delivery_speed_kmph: float = Field(default=20.0, gt=0, le=100, allow_inf_nan=False)
     order_confirmation_ttl_seconds: int = Field(default=300, ge=1, le=3600)
-    gemini_api_key: SecretStr | None = None
-    llm_provider: Literal["gemini", "disabled"] = "disabled"
-    llm_model: str = "gemini-3.8-flash"
+    groq_api_key: SecretStr | None = None
+    llm_provider: Literal["groq", "disabled"] = "groq"
+    llm_model: str = "openai/gpt-oss-120b"
     llm_temperature: float = Field(default=0.2, ge=0, le=2)
     llm_input_usd_per_million: float | None = Field(default=None, ge=0, allow_inf_nan=False)
     llm_output_usd_per_million: float | None = Field(default=None, ge=0, allow_inf_nan=False)
@@ -134,7 +134,7 @@ class Settings(BaseSettings):
         "postgres_password",
         "redis_url",
         "elasticsearch_url",
-        "gemini_api_key",
+        "groq_api_key",
         "llm_input_usd_per_million",
         "llm_output_usd_per_million",
         "llm_cached_input_usd_per_million",

@@ -9,8 +9,9 @@
 | 5 | Guardrails | Shared deterministic policy, scoped spending limits, staged high-value approval, catalogue content containment, and adversarial regression tests implemented. |
 | 6 | MCP server | Official FastMCP Streamable HTTP server, authenticated typed tools, and actual client integration tests implemented. |
 | 7 | Hybrid search and recommendations | Elasticsearch, optional local embeddings, pgvector retrieval, deterministic rank fusion and personalized recommendations implemented. |
-| 8 | LangGraph agent | Backend graph, MCP delegation, persisted checkout approvals, and streaming API implemented. Live Gemini verification pending authorization. |
-| 9 | React application | Planned |
-| 10 | Voice, Hinglish and live tracking | Planned |
+| 8 | LangGraph agent | Backend graph, MCP delegation, persisted checkout approvals, and streaming API implemented. Live Gemini verification awaits confirmation of the configured key's Free Tier project. |
+| 9 | React application | Customer authentication, onboarding, streamed Genie chat, explore, cart, checkout, order tracking and account settings implemented and verified locally. |
+| 9.1 | Product audit | Browser coverage expanded to cover account settings and cart switching. Chat follow-ups, stream recovery and catalogue illustrations refined. See [Phase 9.1 audit](docs/PHASE_9_1_AUDIT.md). |
+| 10 | English voice and live order tracking | Browser speech input and playback, shared text and voice checkout, authenticated event streaming and a polling fallback. Text-based Hinglish remains available. |
 | 11 | Evaluations and adversarial testing | Planned |
 | 12 | Deployment and walkthrough preparation | Planned |

@@ -1,7 +1,8 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi.responses import StreamingResponse
 
 from app.api.identity import AppSettings, CookieMutation, Db, commerce_user, no_store
 from app.core.identity import UserContext
@@ -23,10 +24,11 @@ from app.schemas.commerce import (
     OrderView,
     PlaceOrderRequest,
     ReplaceItem,
+    SwitchRestaurant,
     Tracking,
     UpdateItem,
 )
-from app.services import carts, checkout, order_history
+from app.services import carts, checkout, order_history, order_stream
 from app.services.carts import CartOperation, Clock
 
 router = APIRouter(tags=["cart and orders"], dependencies=[Depends(no_store)])
@@ -72,6 +74,18 @@ async def set_quantity(
         clock,
         settings.delivery_speed_kmph,
         data.constraints,
+    )
+
+
+@router.post("/cart/switch-restaurant")
+async def switch_restaurant(
+    data: SwitchRestaurant, db: Db, user: CookieMutation, clock: Now, settings: AppSettings
+) -> CartView:
+    operation = CartOperation(
+        dish_id=data.dish_id, quantity=data.quantity, switch_from=(data.cart_id, data.cart_version)
+    )
+    return await carts.edit_cart(
+        db, user, operation, data.address_id, clock, settings.delivery_speed_kmph, data.constraints
     )
 
 
@@ -179,6 +193,25 @@ async def order(order_id: UUID, db: Db, user: Owner) -> OrderView:
 @router.get("/orders/{order_id}/track")
 async def track(order_id: UUID, db: Db, user: Owner) -> Tracking:
     return await order_history.tracking(db, user, order_id)
+
+
+@router.get("/orders/{order_id}/events")
+async def order_events(
+    order_id: UUID,
+    request: Request,
+    db: Db,
+    user: Owner,
+    last_event_id: Annotated[str | None, Header(max_length=32)] = None,
+) -> StreamingResponse:
+    initial = await order_history.tracking(db, user, order_id)
+    await db.close()
+    return StreamingResponse(
+        order_stream.stream(
+            request.app.state.session_factory, user, order_id, initial, last_event_id
+        ),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/orders/{order_id}/cancel")

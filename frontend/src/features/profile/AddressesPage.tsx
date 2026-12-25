@@ -1,7 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { MapPin, Plus } from 'lucide-react'
+import { LocateFixed, MapPin, Plus } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router'
 
+import { refreshFoodQueries } from '@/components/layout/sessionData'
 import { errorMessage, useAccountSession } from '@/features/auth/session'
 import { api } from '@/services/api'
 import { cities, type Address, type AddressInput, type City } from '@/types/api'
@@ -14,6 +16,28 @@ function AddressForm({ address, first, onSave, onCancel }: {
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [coordinates, setCoordinates] = useState({
+    latitude: String(address?.latitude ?? ''), longitude: String(address?.longitude ?? ''),
+  })
+  const [locating, setLocating] = useState(false)
+  const [locationNote, setLocationNote] = useState('')
+
+  function locate() {
+    if (!navigator.geolocation) {
+      setLocationNote('Location access is unavailable. Enter coordinates manually if you have them.')
+      return
+    }
+    setLocating(true)
+    setLocationNote('')
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      setCoordinates({ latitude: String(coords.latitude), longitude: String(coords.longitude) })
+      setLocating(false)
+      setLocationNote('Location added. Save the address to update your delivery estimate.')
+    }, () => {
+      setLocating(false)
+      setLocationNote('Location access failed. Check browser permissions or enter coordinates manually.')
+    }, { timeout: 7000 })
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -59,7 +83,8 @@ function AddressForm({ address, first, onSave, onCancel }: {
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="account-field">
             City
-            <select name="city" required defaultValue={address?.city ?? ''}>
+            <select name="city" aria-label="City" required defaultValue={address?.city ?? ''} disabled={locating}
+              onChange={() => { setCoordinates({ latitude: '', longitude: '' }); setLocationNote('') }}>
               <option value="">Choose a city</option>
               {cities.map(city => <option key={city}>{city}</option>)}
             </select>
@@ -68,23 +93,28 @@ function AddressForm({ address, first, onSave, onCancel }: {
             Postal code (optional)
             <input name="postalCode" defaultValue={address?.postal_code ?? ''} inputMode="numeric" pattern="[0-9]{6}" maxLength={6} autoComplete="postal-code" />
           </label>
-          <label className="account-field">
-            Latitude (optional)
-            <input name="latitude" type="number" min="-90" max="90" step="any" defaultValue={address?.latitude ?? ''} />
-          </label>
-          <label className="account-field">
-            Longitude (optional)
-            <input name="longitude" type="number" min="-180" max="180" step="any" defaultValue={address?.longitude ?? ''} />
-          </label>
         </div>
-        <p className="text-sm text-muted">A delivery time estimate needs coordinates. You can add them later.</p>
+        <div className="location-editor">
+          <p className="text-sm text-muted">At this delivery address, use your current location to enable an estimate.</p>
+          <button className="account-button secondary" type="button" disabled={locating} onClick={locate}>
+            <LocateFixed size={17} /> {locating ? 'Finding location…' : 'Use current location'}
+          </button>
+          {locationNote && <p role="status" className="text-sm text-muted">{locationNote}</p>}
+          <details>
+            <summary>Enter coordinates manually</summary>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="account-field">Latitude<input name="latitude" type="number" min="-90" max="90" step="any" value={coordinates.latitude} onChange={event => setCoordinates(previous => ({ ...previous, latitude: event.target.value }))} /></label>
+              <label className="account-field">Longitude<input name="longitude" type="number" min="-180" max="180" step="any" value={coordinates.longitude} onChange={event => setCoordinates(previous => ({ ...previous, longitude: event.target.value }))} /></label>
+            </div>
+          </details>
+        </div>
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" className="accent-accent" name="default" defaultChecked={address?.is_default ?? first} />
           Set as default address
         </label>
         {error && <p role="alert" className="account-error">{error}</p>}
         <div className="flex flex-wrap gap-2">
-          <button className="account-button primary" type="submit">{busy ? 'Saving…' : 'Save address'}</button>
+          <button className="account-button primary" type="submit" disabled={locating}>{busy ? 'Saving…' : 'Save address'}</button>
           <button className="account-button secondary" type="button" onClick={onCancel}>Cancel</button>
         </div>
       </fieldset>
@@ -97,18 +127,22 @@ export function AddressesPage() {
   const client = useQueryClient()
   const key = ['addresses', identity.user.id]
   const query = useQuery({ queryKey: key, queryFn: ({ signal }) => api.addresses(signal) })
-  const [selected, setSelected] = useState<Address | null | undefined>(undefined)
+  const [params, setParams] = useSearchParams()
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [removing, setRemoving] = useState<string | null>(null)
   const list = query.data ?? []
+  const selected = params.has('new') ? null : list.find(address => address.id === params.get('edit'))
 
   async function save(data: AddressInput) {
     if (selected) await api.updateAddress(selected.id, data, identity.csrf_token)
     else await api.createAddress(data, identity.csrf_token)
-    await client.invalidateQueries({ queryKey: key })
-    setSelected(undefined)
+    setParams({})
     setNotice('Address saved.')
+    await Promise.all([
+      client.invalidateQueries({ queryKey: key }),
+      refreshFoodQueries(client, identity.user.id),
+    ])
   }
 
   async function remove(address: Address) {
@@ -119,6 +153,7 @@ export function AddressesPage() {
     try {
       await api.deleteAddress(address.id, identity.csrf_token)
       await client.invalidateQueries({ queryKey: key })
+      await refreshFoodQueries(client, identity.user.id)
       setNotice('Address deleted.')
     } catch (err) {
       setError(errorMessage(err))
@@ -131,7 +166,7 @@ export function AddressesPage() {
     <section>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="account-title">Delivery addresses</h1>
-        <button className="account-button primary" type="button" onClick={() => { setNotice(''); setSelected(null) }}>
+        <button className="account-button primary" type="button" onClick={() => { setNotice(''); setParams({ new: '1' }) }}>
           <Plus size={16} aria-hidden="true" /> Add address
         </button>
       </div>
@@ -140,7 +175,7 @@ export function AddressesPage() {
         {(error || query.isError) && <p role="alert" className="account-error">{error || errorMessage(query.error)}</p>}
         {notice && <p role="status" className="text-sm text-green-800">{notice}</p>}
         {selected !== undefined ? (
-          <AddressForm key={selected?.id ?? 'new'} first={!list.length} address={selected} onSave={save} onCancel={() => setSelected(undefined)} />
+          <AddressForm key={selected?.id ?? 'new'} first={!list.length} address={selected} onSave={save} onCancel={() => setParams({})} />
         ) : query.data?.length === 0 ? (
           <p className="account-card text-muted">You haven’t saved an address yet.</p>
         ) : null}
@@ -154,7 +189,7 @@ export function AddressesPage() {
             <p className="mt-2 whitespace-pre-wrap break-words text-muted">{address.details}</p>
             <p className="mt-1 text-sm text-muted">{address.city}{address.postal_code && ` · ${address.postal_code}`}</p>
             <div className="mt-4 flex items-center gap-2">
-              <button className="account-button secondary" type="button" onClick={() => { setNotice(''); setSelected(address) }} aria-label={`Edit ${address.label}`}>Edit</button>
+              <button className="account-button secondary" type="button" onClick={() => { setNotice(''); setParams({ edit: address.id }) }} aria-label={`Edit ${address.label}`}>Edit</button>
               <button className="account-button secondary" type="button" onClick={() => void remove(address)} disabled={removing !== null} aria-label={`Delete ${address.label}`}>
                 {removing === address.id ? 'Deleting…' : 'Delete'}
               </button>

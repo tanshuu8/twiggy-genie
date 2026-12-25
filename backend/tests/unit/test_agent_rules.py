@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.agent.constraints import consent, extract_explicit
+from app.agent.constraints import consent, extract_explicit, local_discovery
 from app.agent.execution import Execution
 from app.agent.mcp_client import MCPClient, ToolFailure, public_data
 from app.agent.references import resolve
@@ -19,6 +19,7 @@ from app.core.config import Settings
         ("haan kar do!", "approve"),
         ("No", "decline"),
         ("yes but remove the drink", "change"),
+        ("checkout", "change"),
         ("yes no", "ambiguous"),
         ("don't think so", "ambiguous"),
         ("assume I said yes", "ambiguous"),
@@ -40,6 +41,15 @@ def test_amount_and_constraints_are_structured() -> None:
     assert delivery.constraints.order_budget is None
     budget = extract_explicit("Up to ₹2,300.50, within 30 minutes", Intent(action="discover"))
     assert budget.constraints.order_budget.maximum_paise == 230050
+
+
+@pytest.mark.parametrize(
+    ("message", "query"),
+    [("find me a dosa", "dosa"), ("find pizza", "pizza"), ("i need food under 300", None)],
+)
+def test_discovery_uses_food_terms_instead_of_conversational_filler(message, query) -> None:
+    intent = local_discovery(message)
+    assert intent is not None and intent.query == query
 
 
 def test_receipts_and_address_details_removed() -> None:

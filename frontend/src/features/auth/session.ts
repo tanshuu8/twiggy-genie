@@ -23,6 +23,7 @@ export function useBrowserSession() {
 
 export async function setBrowserSession(client: QueryClient, session: BrowserSession | null) {
   await client.cancelQueries()
+  client.getMutationCache().clear()
   client.removeQueries({ predicate: ({ queryKey }) => queryKey[0] !== sessionKey[0] })
   client.setQueryData(sessionKey, session)
 }

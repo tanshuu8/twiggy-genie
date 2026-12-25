@@ -4,7 +4,7 @@ Twiggy Genie is a modular monolith. One backend owns HTTP entry points, infrastr
 
 ```mermaid
 flowchart LR
-    Browser["React development screen"] -->|"GET /api/health"| API["FastAPI"]
+    Browser["React customer app"] -->|"REST and order SSE"| API["FastAPI"]
     Ops["Readiness caller"] -->|"GET /api/ready"| API
     API --> Probes["Infrastructure probes"]
     Browser -->|"Identity and profile routes"| API
@@ -16,8 +16,8 @@ flowchart LR
     Probes --> Redis["Redis (optional)"]
     Probes --> Elastic["Elasticsearch (optional)"]
 
-    Text["Text and voice entry points (planned)"] -.-> Agent["LangGraph (planned)"]
-    Agent -.-> MCP["Streamable HTTP /mcp"]
+    Browser -->|"Text and reviewed voice transcripts"| Agent["LangGraph"]
+    Agent --> MCP["Streamable HTTP /mcp"]
     External["External MCP clients"] --> MCP
     MCP --> Services["Shared commerce services"]
     API --> Services
@@ -37,7 +37,7 @@ flowchart LR
 | `mcp_server` | Official FastMCP Streamable HTTP transport, bearer authentication, typed tools and execution logging. |
 | `agent`, `llm` | Planned conversation state machine and provider adapter. |
 | `search`, `recommendations` | Optional retrieval, fusion, contextual and user-aware recommendations. |
-| `voice`, `workers` | Planned speech integration and additional background tasks. |
+| `frontend/src/features/chat`, `services/order_stream.py` | Browser speech input and playback, shared chat requests, and authenticated order event streaming. |
 | `frontend/src` | Router, query cache, API client, shared UI, and feature boundaries. |
 
 ## Request flow
@@ -64,13 +64,15 @@ Cart edits and checkout serialize on the owner and cart rows. Profile and addres
 
 Orders store simulation offsets and their next due time. Workers lock due orders with `FOR UPDATE SKIP LOCKED` and advance through any missed transitions from PostgreSQL. Cancellation uses the same order lock and accounts for due states before checking eligibility. Events are append-only and indexed by order and event ID for future SSE. Simulated transition clocks are separate from estimated delivery time. [PostgreSQL queue locking](https://www.postgresql.org/docs/16/sql-select.html)
 
-Text and speech will share a user-scoped conversation ID and PostgreSQL checkpoints. Speech-to-text will produce a user turn, and text-to-speech will render the assistant response. LangGraph will use structured outputs and provider-native tool calling through a provider-independent model interface. Gemini is the initial planned provider.
+Text and speech share a user-scoped conversation ID and PostgreSQL checkpoints. LangGraph uses native tool declarations through a provider-independent interface. The default adapter uses Groq GPT-OSS 120B and keeps the model outside the checkout authorization path. The authenticated MCP client remains the only path from the agent to commerce services.
 
 ## Guardrails and search
 
 Phase 5 shares dietary and allergen predicates across discovery, cart edits, and checkout. A cart persists narrowed request constraints and an optional browser-approved budget revision. A high-value warning has a distinct server-issued receipt and precedes the second approval. Operational catalogue projections expose structured fields, and raw descriptions remain confined to the local archive. See [commerce guardrails](docs/GUARDRAILS.md) and [security analysis](docs/SECURITY_ANALYSIS.md).
 
 Phase 7 adds Elasticsearch lexical search, exact pgvector retrieval with optional local CPU embeddings, rank fusion and bounded caching. PostgreSQL eligibility scopes candidate retrieval and is reapplied during hydration. Recommendations use reviewed catalogue attributes, contextual meal periods, the authenticated user's delivered history, and minimum-support co-occurrences. Optional service outages retain SQL search and commerce. See [search design](docs/SEARCH_DESIGN.md) and [recommendations](docs/RECOMMENDATIONS.md).
+
+Voice input stays in the browser until the user sends the reviewed transcript. The client changes only the chat request's `input_mode`. LangGraph, MCP calls, checkpoint storage and checkout approval are shared. The tracking stream reads the same persisted order history as the tracking REST endpoint. Each connection authenticates first and verifies ownership before emitting an event. Database connections are released between reads. Browser reconnects resume from `Last-Event-ID`. See [voice and tracking](docs/VOICE_AND_TRACKING.md).
 
 Phase 8 adds an authenticated chat API, a LangGraph workflow, and PostgreSQL checkpoints. The graph reaches commerce through the existing Streamable HTTP MCP server using a scoped per-turn credential. Checkout uses server-side preview receipts and explicit approval across new user turns. See [agent architecture](docs/AGENT_ARCHITECTURE.md) and [chat streaming](docs/CHAT_STREAMING.md).
 

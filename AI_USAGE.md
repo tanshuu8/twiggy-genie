@@ -85,3 +85,24 @@ Codex assisted with graph design, native model adapter integration, MCP delegati
 The Phase 8 verification passed 28 targeted tests, including reconnect and replay, restart recovery, two-stage checkout, profile filtering, completed-order reordering and the eight official injected restaurant fixtures. Alembic passed upgrade, downgrade and metadata consistency checks in a disposable PostgreSQL schema. The Gemini client and native declaration were checked offline.
 
 The full backend run recorded 233 passes and one evaluation rate-limit failure at a minute boundary. Codex fixed the window rollover and added a regression for delayed requests. The subsequent identity module run passed all 34 tests. Ruff, Compose validation and the dependency lock check passed.
+
+## Phase 9 customer frontend
+
+Codex implemented the React customer application, authentication and onboarding screens, the reconnectable SSE client, the real MCP trace display, and the shopping and checkout interfaces. The built-in image tool produced the editorial food artwork. The WebP conversion and visual checks ran locally. The [frontend guide](docs/FRONTEND.md) records the image prompts and the qualification used on catalogue photos.
+
+The browser walkthrough used Chrome against the real FastAPI and MCP server in an isolated PostgreSQL database with the official catalogue. It verified cookie and CSRF authentication, profile setup, a protected deep link after logout, conversation recovery, replay of the same message UUID, cart synchronization, a confirmed chat purchase, the separate high-value REST approval and order tracking. It checked login and workspace overflow at 360, 390, 430, 768, 1024, 1366, 1440 and 1920 CSS pixels. Screenshots are kept under `.runtime/phase9-screenshots`. The development database received the verified additive Phase 8 migration so the local review frontend can use chat. Gemini stayed disabled during local testing.
+
+The cart follow-up added a version-checked restaurant switch, a delivery-location recovery link and dish-specific images for the reported dishes. Chrome verified keep, switch, stale-cart rejection, address location recovery and plain-language budget search with synthetic carts and addresses in an isolated database.
+
+## Phase 9.1 product audit
+
+Codex reviewed the running customer workflows in Chrome, extended the browser script, and fixed conversational follow-ups, checkout editing, cart switching, stream recovery and dish-image matches. The browser and backend tests used isolated catalogue and account data. The Gemini SDK's native function binding was checked offline with a synthetic test key. Live requests remain pending confirmation of the project's Free Tier billing status. The [Phase 9.1 audit](docs/PHASE_9_1_AUDIT.md) records the verification and competition gaps.
+
+## Phase 10 English voice and live tracking
+
+
+Codex implemented browser voice capture and playback, shared mode-tagged chat requests, and authenticated SSE from persisted simulator events. It consulted Web Speech API and Gemini documentation. Browser tests use explicitly scripted speech results and synthetic shopping data. Tracking tests exercise the actual API and simulator with isolated PostgreSQL. No live Gemini generation was requested. See [voice and tracking](docs/VOICE_AND_TRACKING.md).
+
+## Groq provider migration
+
+Codex migrated the model adapter to ChatGroq and the official Groq SDK. After the project owner confirmed Free Tier access, the live probes checked model access, text completion and native function calls. Isolated LangGraph verification exercised live discovery, MCP commerce and an explicitly approved simulated order. [Configuration and measured results](docs/LLM_CONFIGURATION.md)

@@ -7,7 +7,7 @@ from app.guardrails.context import RequestConstraints, SpendingLimit
 
 APPROVE = re.compile(
     r"(?:yes|yes please|yes confirm|confirm|confirm order|confirm the order|place it|"
-    r"place the order|i approve|approved|haan|han|ha|haan karo|haan kar do|"
+    r"place the order|yes,? place the order|i approve|approved|haan|han|ha|haan karo|haan kar do|"
     r"haan confirm karo|haan order karo|theek hai|thik hai|ok confirm)"
 )
 DECLINE = re.compile(r"(?:no|no thanks|not now|decline|nah|nahi|nahin|mat karo|nope)")
@@ -42,6 +42,11 @@ INGREDIENT_EXCLUSION = re.compile(
     r"mushrooms?|coriander|cilantro|ginger|paneer|chilli(?:es)?|chili(?:es)?)\b"
 )
 NUMBER_WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "ek": 1, "do": 2}
+CHEAPER = re.compile(r"(?:(?:show|find)(?: me)? )?something cheaper")
+REMOVE_ONE = re.compile(r"(?:remove|delete) (?:one|1)(?:(?: of| from)? (.+))?")
+REFINE_DISCOVERY = re.compile(
+    r"(?:(?:exclude|avoid|without|no)\s+.+|deliver(?:y)?\s+within\s+\d+\s+(?:minutes?|mins?))"
+)
 WRITE_WORDS = {
     "add": r"\b(add|put|order|mangao|daal|dalo)\b",
     "quantity": r"\b(make|quantity|change|increase|decrease|actually|just|sirf|kar)\b",
@@ -65,7 +70,7 @@ def consent(message: str) -> str:
         return "decline"
     # A message containing an edit or distinct topic returns to planning.
     if any(re.search(pattern, clean) for pattern in WRITE_WORDS.values()) or re.search(
-        r"\b(find|show|search|recommend|menu|different|instead|switch|track|budget|address)\b",
+        r"\b(find|show|search|recommend|menu|different|instead|switch|track|budget|address|checkout|preview)\b",
         clean,
     ):
         return "change"
@@ -81,6 +86,15 @@ def ordinal(reference: str) -> int | None:
         ),
         None,
     )
+
+
+def quantity_value(token: str) -> int | None:
+    result = (
+        int(token)
+        if token.isascii() and token.isdigit() and len(token) <= 2
+        else NUMBER_WORDS.get(token)
+    )
+    return result if result in range(1, 100) else None
 
 
 def authorized_mutation(action: str, message: str) -> bool:
@@ -102,23 +116,37 @@ def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
         r"hi|hello|hey|namaste|thanks|thank you", clean
     ):
         return Intent(action="question")
-    quantity = None
     match = re.search(
         r"\b(?:make (?:it|that)|actually(?: just)?|just|quantity(?: to)?|sirf)\s+(\w+)\b", clean
     )
-    if match:
-        token = match[1]
-        quantity = int(token) if token.isdigit() and len(token) <= 2 else NUMBER_WORDS.get(token)
-        if quantity in range(1, 100):
-            return Intent(action="quantity", quantity=quantity, checkout_after=pending_edit)
+    if match and (quantity := quantity_value(match[1])) is not None:
+        return Intent(action="quantity", quantity=quantity, checkout_after=pending_edit)
+    if authorized_mutation("quantity", clean) and re.search(
+        r"\b(?:change|set|update) (?:the |my |its )?quantity\b", clean
+    ):
+        return Intent(action="quantity", checkout_after=pending_edit)
     if authorized_mutation("reorder", clean):
         return Intent(action="reorder")
     if authorized_mutation("clear", clean):
         return Intent(action="clear")
     if authorized_mutation("replace", clean) and re.search(r"\b(?:less spicy|mild)\b", clean):
-        return Intent(action="replace", reference=clean[:100], checkout_after=pending_edit)
+        source = re.search(r"\b(?:replace|swap) (.+?) (?:with|for)\b", clean)
+        return Intent(
+            action="replace",
+            reference=source[1][:100] if source else None,
+            checkout_after=pending_edit,
+        )
     if authorized_mutation("remove", clean):
         reference = re.split(r"\b(?:remove|delete|hatao|hata)\s+", clean, maxsplit=1)
+        one = REMOVE_ONE.fullmatch("remove " + reference[-1]) if len(reference) > 1 else None
+        if one:
+            target = one[1]
+            return Intent(
+                action="remove",
+                quantity=1,
+                reference=target[:100] if target and target not in {"item", "item first"} else None,
+                checkout_after=pending_edit,
+            )
         return Intent(action="remove", reference=reference[-1][:100], checkout_after=pending_edit)
     if authorized_mutation("add", clean) and ordinal(clean) is not None:
         return Intent(action="add", reference=clean[:100])
@@ -135,7 +163,11 @@ def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
         clean,
     ):
         return Intent(action="checkout")
-    if re.search(r"\b(?:view|show|check|what.s in)\s+(?:my |the )?cart\b", clean):
+    if re.search(
+        r"\b(?:view|show|check|what.s in)\s+(?:my |the )?cart\b|"
+        r"\b(?:what(?: is|'s)|show(?: me)?) (?:my|the) (?:cart )?total\b",
+        clean,
+    ):
         return Intent(action="cart")
     menu = re.fullmatch(r"(?:(?:show|view|open) )?(?:the )?menu(?: (?:for|at|of) (.+))?", clean)
     if menu:
@@ -146,10 +178,9 @@ def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
     if similar:
         reference = similar[1].split(" but ", 1)[0][:100] if similar[1] else None
         return Intent(action="similar", reference=reference)
-    if clean in {
+    if CHEAPER.fullmatch(clean) or clean in {
         "show more",
         "more",
-        "something cheaper",
         "something less spicy",
         "same restaurant",
     }:
@@ -157,6 +188,33 @@ def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
     if clean in {"surprise me", "recommend something", "what should i eat"}:
         return Intent(action="recommend")
     return None
+
+
+def local_discovery(message: str) -> Intent | None:
+    request = re.match(
+        r"^(?:please )?(?:find|show|search(?: for)?|i need|i want|looking for)\s+",
+        message,
+    )
+    bare_dish = re.fullmatch(r"(?:dosa|biryani|pizza|paneer|pani puri)", message)
+    if not request and not bare_dish and not message.startswith(("something ", "food ")):
+        return None
+    query = message[request.end() :] if request else message
+    query = re.sub(r"^(?:me\s+)?(?:an?\s+|some\s+)?", "", query)
+    query = re.split(
+        r"\s+(?:under|below|less than|up to|at most|no more than|within|without|"
+        r"excluding|that|in)\b",
+        query,
+        maxsplit=1,
+    )[0]
+    generic = re.fullmatch(
+        r"(?:and|spicy|mild|veg|vegetarian|jain|eggetarian|food|dishes?|meals?|something)"
+        r"(?:\s+(?:and|spicy|mild|veg|vegetarian|jain|eggetarian|food|dishes?|meals?|something))*",
+        query,
+    )
+    return Intent(
+        action="discover",
+        query=query[:100] if query and len(query.split()) <= 4 and not generic else None,
+    )
 
 
 def extract_explicit(message: str, intent: Intent) -> Intent:

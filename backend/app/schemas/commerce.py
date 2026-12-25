@@ -26,6 +26,11 @@ class AddItem(CartRequest):
     quantity: Quantity = 1
 
 
+class SwitchRestaurant(AddItem):
+    cart_id: UUID
+    cart_version: int = Field(strict=True, ge=0)
+
+
 class UpdateItem(CartRequest):
     quantity: Quantity
 
