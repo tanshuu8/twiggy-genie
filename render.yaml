@@ -1,0 +1,36 @@
+services:
+  - type: web
+    name: twiggy-genie
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    autoDeployTrigger: "off"
+    dockerfilePath: ./Dockerfile.render
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: NEON_DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false
+      - key: APP_ENVIRONMENT
+        value: production
+      - key: LLM_MODEL
+        value: openai/gpt-oss-120b
+      - key: LLM_PROVIDER
+        value: groq
+      - key: SEARCH_EMBEDDINGS_ENABLED
+        value: "false"
+      - key: AGENT_MAX_MODEL_CALLS
+        value: "2"
+      - key: AGENT_MAX_RETRIES
+        value: "0"
+      - key: AGENT_TIMEOUT_SECONDS
+        value: "85"
+      - key: AGENT_TOOL_TIMEOUT_SECONDS
+        value: "25"
+      - key: PROBE_TIMEOUT_SECONDS
+        value: "10"

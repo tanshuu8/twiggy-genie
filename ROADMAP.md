@@ -14,4 +14,4 @@
 | 9.1 | Product audit | Browser coverage expanded to cover account settings and cart switching. Chat follow-ups, stream recovery and catalogue illustrations refined. See [Phase 9.1 audit](docs/PHASE_9_1_AUDIT.md). |
 | 10 | English voice and live order tracking | Browser speech input and playback, shared text and voice checkout, authenticated event streaming and a polling fallback. Text-based Hinglish remains available. |
 | 11 | Evaluations and adversarial testing | Local runner and regression checks implemented. All 40 official cases executed, 31 passed strict local scoring. See [results and remaining gaps](docs/EVALUATIONS.md). |
-| 12 | Deployment and walkthrough preparation | Planned |
+| 12 | Deployment and walkthrough preparation | Single-origin Render build and local rehearsal complete. Public verification depends on [free account configuration](docs/DEPLOYMENT.md). |

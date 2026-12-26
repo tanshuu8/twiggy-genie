@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from contextlib import nullcontext
 from datetime import timedelta
 from uuid import UUID
 
@@ -34,6 +35,9 @@ class ChatRuntime:
         self.sessions = sessions
         self.model = model
         self.tasks: set[asyncio.Task[None]] = set()
+        self.slots = (
+            asyncio.Semaphore(2) if settings.app_environment == "production" else nullcontext()
+        )
 
     async def close(self) -> None:
         tasks = list(self.tasks)
@@ -55,6 +59,8 @@ class ChatRuntime:
                         409, "message_id_conflict", "This message ID belongs to a different input."
                     )
                 return
+            if self.settings.app_environment == "production" and len(self.tasks) >= 4:
+                raise HTTPException(503, headers={"Retry-After": "5"})
             locked = await db.scalar(
                 text("SELECT pg_try_advisory_xact_lock(:key)"),
                 {"key": advisory_key(data.conversation_id)},
@@ -111,7 +117,7 @@ class ChatRuntime:
         usage = Usage()
         status = "complete"
         try:
-            async with asyncio.timeout(self.settings.agent_timeout_seconds):
+            async with asyncio.timeout(self.settings.agent_timeout_seconds), self.slots:
                 async with self.sessions() as lock:
                     await lock.execute(
                         text("SELECT pg_advisory_xact_lock(:key)"),

@@ -13,6 +13,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 async def checkpoints(db: AsyncSession) -> AsyncIterator[AsyncPostgresSaver]:
     url = db.get_bind().url
     schema = await db.scalar(text("SELECT current_schema()"))
+    tls = (
+        {"sslmode": "verify-full", "sslrootcert": "system"}
+        if url.query.get("ssl") == "verify-full"
+        else {}
+    )
     async with await AsyncConnection.connect(
         dbname=url.database,
         user=url.username,
@@ -23,6 +28,7 @@ async def checkpoints(db: AsyncSession) -> AsyncIterator[AsyncPostgresSaver]:
         autocommit=True,
         prepare_threshold=None,
         row_factory=dict_row,
+        **tls,
     ) as connection:
         await connection.execute(sql.SQL("SET search_path TO {}").format(sql.Identifier(schema)))
         yield AsyncPostgresSaver(connection, serde=JsonPlusSerializer(allowed_msgpack_modules=[]))

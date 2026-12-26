@@ -19,6 +19,7 @@ class Readiness:
     engine: AsyncEngine | None
     redis: Redis | None
     elasticsearch: httpx.AsyncClient | None
+    postgres_only: bool = False
 
     async def check(self) -> ReadinessResponse:
         postgres, redis, elasticsearch = await asyncio.gather(
@@ -29,7 +30,7 @@ class Readiness:
         dependencies = Dependencies(postgresql=postgres, redis=redis, elasticsearch=elasticsearch)
         if postgres != "available":
             return ReadinessResponse(status="not_ready", dependencies=dependencies)
-        if redis == elasticsearch == "available":
+        if redis == "available" and (elasticsearch == "available" or self.postgres_only):
             return ReadinessResponse(status="ready", dependencies=dependencies)
         return ReadinessResponse(status="degraded", dependencies=dependencies)
 
@@ -76,7 +77,12 @@ async def readiness_clients(
         redis = None
         elasticsearch = None
         if settings.redis_url is not None:
-            redis = Redis.from_url(settings.redis_url.get_secret_value())
+            redis = Redis.from_url(
+                settings.redis_url.get_secret_value(),
+                socket_connect_timeout=settings.probe_timeout_seconds,
+                socket_timeout=settings.probe_timeout_seconds,
+                max_connections=8,
+            )
             stack.push_async_callback(redis.aclose)
         if settings.elasticsearch_url is not None:
             elasticsearch = await stack.enter_async_context(
@@ -85,4 +91,12 @@ async def readiness_clients(
                     timeout=settings.probe_timeout_seconds,
                 )
             )
-        yield Readiness(settings.probe_timeout_seconds, engine, redis, elasticsearch)
+        yield Readiness(
+            settings.probe_timeout_seconds,
+            engine,
+            redis,
+            elasticsearch,
+            postgres_only=settings.app_environment == "production"
+            and elasticsearch is None
+            and not settings.search_embeddings_enabled,
+        )

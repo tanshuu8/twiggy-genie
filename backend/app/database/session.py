@@ -12,8 +12,13 @@ from starlette.exceptions import HTTPException
 
 
 def create_engine(url: URL, timeout: float) -> AsyncEngine:
+    pool = (
+        {"pool_size": 4, "max_overflow": 4, "pool_recycle": 240, "pool_timeout": timeout}
+        if url.query.get("ssl") == "verify-full"
+        else {}
+    )
     return create_async_engine(
-        url, pool_pre_ping=True, hide_parameters=True, connect_args={"timeout": timeout}
+        url, pool_pre_ping=True, hide_parameters=True, connect_args={"timeout": timeout}, **pool
     )
 
 

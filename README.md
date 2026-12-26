@@ -10,6 +10,10 @@ Phase 10 adds optional English voice ordering and response playback in Genie cha
 
 Genie's default LLM is Groq GPT-OSS 120B. See [model configuration and verification](docs/LLM_CONFIGURATION.md) for Free Tier setup and the optional GPT-OSS 20B benchmark model.
 
+## Free deployment
+
+The [deployment guide](docs/DEPLOYMENT.md) covers the single-origin Render Free image, direct Neon PostgreSQL with pgvector, Upstash Redis and Groq Free Tier. It includes local seeding and public verification commands.
+
 ## Official evaluation results
 
 **Phase 11.1 · December 26, 2026.** All five targeted ordering requests reached a checkout preview in one turn, with no unauthorized orders or constraint violations. The focused deterministic rerun passed 5/9 and the Groq rerun passed 5/5 after one interrupted stream was retried. Combining the five new passes with the 31 prior passes gives **36/40 (90%) across runs**. The original 40-case run remains recorded below.

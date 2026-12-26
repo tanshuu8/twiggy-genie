@@ -47,7 +47,7 @@ async def run_online() -> None:
     settings = Settings()
     url = settings.database_url
     if url is None:
-        raise SystemExit("Set POSTGRES_PASSWORD before running online migrations.")
+        raise SystemExit("Configure PostgreSQL before running online migrations.")
     engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
     try:
         async with engine.connect() as connection:

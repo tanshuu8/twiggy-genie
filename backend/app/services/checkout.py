@@ -392,5 +392,7 @@ async def place_order(
     cart.version += 1
     await invalidate_previews(db, cart, now)
     await db.commit()
+    if wake := db.info.get("order_wake"):
+        wake.set()
     PolicyDecision("confirmation").enforce(operation)
     return order_view(order, lines)

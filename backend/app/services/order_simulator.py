@@ -2,7 +2,7 @@ import asyncio
 from datetime import datetime, timedelta
 
 from asyncpg import PostgresError
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -51,12 +51,31 @@ async def advance_due_orders(db: AsyncSession, now: datetime, limit: int = 100) 
 
 
 async def run_order_simulator(
-    factory: async_sessionmaker[AsyncSession], poll_seconds: float
+    factory: async_sessionmaker[AsyncSession],
+    poll_seconds: float,
+    wake: asyncio.Event | None = None,
 ) -> None:
     while True:
+        delay = poll_seconds
+        if wake is not None:
+            # Clear before reading so a concurrent checkout cannot lose its wake-up.
+            wake.clear()
         try:
             async with factory() as db:
                 await advance_due_orders(db, utc_now())
+                if wake is not None:
+                    due = await db.scalar(select(func.min(Order.next_transition_at)))
+                    delay = (
+                        None
+                        if due is None
+                        else max(poll_seconds, (due - utc_now()).total_seconds())
+                    )
         except (SQLAlchemyError, PostgresError, OSError) as exc:
             logger.warning("order_simulator_tick_failed", extra={"error_type": type(exc).__name__})
-        await asyncio.sleep(poll_seconds)
+        if wake is None:
+            await asyncio.sleep(poll_seconds)
+        else:
+            try:
+                await asyncio.wait_for(wake.wait(), timeout=delay)
+            except TimeoutError:
+                pass

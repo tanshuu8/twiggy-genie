@@ -24,9 +24,9 @@ BEARER_FORMAT = re.compile(r"tg_[A-Za-z0-9_-]{43}")
 
 
 class PasswordService:
-    def __init__(self) -> None:
+    def __init__(self, concurrency: int = 4) -> None:
         self.hasher = PasswordHasher()
-        self.limiter = CapacityLimiter(4)
+        self.limiter = CapacityLimiter(concurrency)
         self.dummy_hash = ""
 
     async def prepare(self) -> None:

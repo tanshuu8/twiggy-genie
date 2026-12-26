@@ -4,7 +4,8 @@ from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy import URL
+from sqlalchemy import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 ROOT_ENV = Path(__file__).resolve().parents[3] / ".env"
 
@@ -24,6 +25,7 @@ class Settings(BaseSettings):
     postgres_db: str = "twiggy"
     postgres_user: str = "twiggy"
     postgres_password: SecretStr | None = None
+    neon_database_url: SecretStr | None = None
 
     redis_url: SecretStr | None = None
     elasticsearch_url: SecretStr | None = None
@@ -132,6 +134,7 @@ class Settings(BaseSettings):
 
     @field_validator(
         "postgres_password",
+        "neon_database_url",
         "redis_url",
         "elasticsearch_url",
         "groq_api_key",
@@ -207,8 +210,37 @@ class Settings(BaseSettings):
             pass
         raise ValueError("Invalid infrastructure URL")
 
+    @field_validator("neon_database_url")
+    @classmethod
+    def validate_neon(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        try:
+            url = make_url(value.get_secret_value())
+            if (
+                url.drivername in {"postgres", "postgresql", "postgresql+asyncpg"}
+                and url.host
+                and url.host.endswith(".neon.tech")
+                and "-pooler" not in url.host
+                and url.port in {None, 5432}
+                and url.database
+                and url.username
+                and url.password
+                and url.query.keys() <= {"sslmode", "channel_binding"}
+                and url.query.get("sslmode", "require") in {"require", "verify-full"}
+            ):
+                return value
+        except (ValueError, ArgumentError):
+            pass
+        raise ValueError("Use a direct Neon PostgreSQL connection string with TLS.")
+
     @property
     def database_url(self) -> URL | None:
+        if self.neon_database_url:
+            # Translate libpq options for asyncpg and require certificate and hostname checks.
+            return make_url(self.neon_database_url.get_secret_value()).set(
+                drivername="postgresql+asyncpg", port=5432, query={"ssl": "verify-full"}
+            )
         if self.postgres_password is None:
             return None
         return URL.create(

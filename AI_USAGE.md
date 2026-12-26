@@ -114,3 +114,7 @@ Codex implemented the local evaluation runner, deterministic checks and adversar
 ## Phase 11.1 focused optimization
 
 Codex reviewed the original wording and catalogue, implemented bounded menu selection and verified approval and cart safeguards. The nine affected deterministic cases produced five previews. The five completed Groq Free Tier cases all passed. One interrupted stream required a fresh evaluation identity. Six turns were reserved. The completed cases reported 2,061 input and 277 output tokens, including 121 reasoning tokens. The equivalent paid estimate of $0.00087680 covers those five cases. Usage for the interrupted turn was unavailable. [Evaluation details](docs/EVALUATIONS.md#phase-111-focused-optimization)
+
+## Phase 12 hosting preparation
+
+Codex prepared the single-origin Render Docker build, Neon migration helper and hosted verification script. The local rehearsal used isolated PostgreSQL and Redis, synthetic accounts and simulated orders. Two Groq Free Tier requests checked quota headers and live native search. The quota probe used 73 input and 19 output tokens. Discovery used 406 input and 131 output tokens. [Deployment and verification](docs/DEPLOYMENT.md)

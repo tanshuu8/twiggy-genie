@@ -31,9 +31,9 @@ from app.services.order_simulator import run_order_simulator
 
 @asynccontextmanager
 async def order_simulator(
-    factory: async_sessionmaker[AsyncSession], poll_seconds: float
+    factory: async_sessionmaker[AsyncSession], poll_seconds: float, wake: asyncio.Event | None
 ) -> AsyncIterator[None]:
-    task = asyncio.create_task(run_order_simulator(factory, poll_seconds))
+    task = asyncio.create_task(run_order_simulator(factory, poll_seconds, wake))
     try:
         yield
     finally:
@@ -51,15 +51,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with AsyncExitStack() as stack:
-            app.state.passwords = PasswordService()
+            hosted = config.app_environment == "production"
+            app.state.passwords = PasswordService(concurrency=1 if hosted else 4)
             await app.state.passwords.prepare()
             url = config.database_url
             engine = None
             if url is not None:
                 engine = create_engine(url, config.probe_timeout_seconds)
                 stack.push_async_callback(engine.dispose)
+            wake = asyncio.Event() if hosted and config.order_simulator_enabled else None
             app.state.session_factory = (
-                async_sessionmaker(engine, expire_on_commit=False) if engine is not None else None
+                async_sessionmaker(engine, expire_on_commit=False, info={"order_wake": wake})
+                if engine is not None
+                else None
             )
             app.state.chat = (
                 ChatRuntime(config, app.state.session_factory, configured_model(config))
@@ -85,7 +89,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await stack.enter_async_context(mcp_lifespan(mcp))
             if config.order_simulator_enabled and app.state.session_factory is not None:
                 await stack.enter_async_context(
-                    order_simulator(app.state.session_factory, config.order_simulator_poll_seconds)
+                    order_simulator(
+                        app.state.session_factory, config.order_simulator_poll_seconds, wake
+                    )
                 )
             yield
 
