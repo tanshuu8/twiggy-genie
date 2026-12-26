@@ -19,6 +19,14 @@ class ModelUnavailable(Exception):
     """Provider failure that should fall back without retrying."""
 
 
+class ModelRateLimited(ModelUnavailable):
+    """The provider rejected the call or an existing cooldown is active."""
+
+    def __init__(self, message: str, *, request_sent: bool = True) -> None:
+        super().__init__(message)
+        self.request_sent = request_sent
+
+
 def configured_model(settings: Settings) -> Model | None:
     if settings.llm_provider != "groq" or settings.groq_api_key is None:
         return None

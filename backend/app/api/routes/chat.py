@@ -47,7 +47,9 @@ async def remove(conversation_id: UUID, user: ChatUser, runtime: Chat) -> Respon
 
 
 @router.post("/stream")
-async def stream(data: ChatInput, user: ChatUser, runtime: Chat) -> StreamingResponse:
+async def stream(data: ChatInput, user: ChatUser, runtime: Chat, db: Db) -> StreamingResponse:
+    # Authentication is complete. Don't hold a pooled connection during the SSE response.
+    await db.close()
     await runtime.start(user, data)
     return StreamingResponse(
         runtime.events(data),

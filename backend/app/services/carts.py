@@ -301,6 +301,8 @@ class CartOperation:
     remove: bool = False
     clear: bool = False
     switch_from: tuple[UUID, int] | None = None
+    require_empty: bool = False
+    max_eta_minutes: int | None = None
 
 
 def apply_edit(plan: Plan, operation: CartOperation) -> None:
@@ -358,6 +360,8 @@ async def edit_cart(
         )
     assert cart is not None
     original = await items_in_cart(db, cart)
+    if operation.require_empty and original:
+        raise CommerceError(409, "cart_changed", "Review the existing cart before adding a meal.")
     plan = {} if switch is not None else item_plan(original)
     apply_edit(plan, operation)
     proposed = (
@@ -380,6 +384,10 @@ async def edit_cart(
             constraints=proposed,
         )
     ).view
+    if operation.max_eta_minutes is not None and (
+        view.eta_minutes is None or view.eta_minutes > operation.max_eta_minutes
+    ):
+        raise CommerceError(409, "delivery_time_unavailable", "The requested ETA is unavailable.")
     if switch is not None and view.restaurant and view.restaurant.id == cart.restaurant_id:
         raise CommerceError(409, "same_restaurant", "Add the dish to your existing cart.")
     for item_id, row in original.items():

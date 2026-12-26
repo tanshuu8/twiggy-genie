@@ -15,9 +15,12 @@ from app.agent import approvals
 from app.agent.constraints import (
     CHEAPER,
     HINGLISH,
+    NAMED_VENUE,
     REFINE_DISCOVERY,
+    VAGUE_FOOD,
     authorized_mutation,
     consent,
+    delegated_quantity,
     extract_explicit,
     local_discovery,
     local_intent,
@@ -46,6 +49,7 @@ FAILURES = {
     ),
     "diet_violation": "That option does not fit your dietary restrictions.",
     "budget_exceeded": "That would exceed your current budget.",
+    "delivery_time_unavailable": "I can't verify delivery within your requested time.",
     "restaurant_unavailable": "That restaurant is currently unavailable.",
     "confirmation_stale": "The preview changed. Ask for a new checkout preview.",
     "different_restaurant": (
@@ -128,7 +132,10 @@ async def understand(state: AgentState, runtime: Runtime[Execution]) -> dict:
             if call.name != "understand_request":
                 raise ValueError("Unexpected intent tool")
             intent = Intent.model_validate(call.arguments)
-        except (ToolFailure, ValidationError, ValueError):
+        except ToolFailure as exc:
+            code = exc.code if exc.code == "model_rate_limited" else "model_unavailable"
+            await context.emit("error", code=code, recoverable=True)
+        except (ValidationError, ValueError):
             await context.emit("error", code="model_unavailable", recoverable=True)
     if intent is None:
         if re.search(r"\b(swap|replace|badlo)\b", clean):
@@ -269,6 +276,77 @@ async def ask(context: Execution, question: str) -> dict:
     return {"clarify": question, "answer": question}
 
 
+def matching_name(dish: dict, query: str) -> bool:
+    # Allow a regional prefix and a portion label, but require the complete dish phrase.
+    name = words(dish.get("name", "")).split(" (", 1)[0]
+    return name == query or name.endswith(" " + query)
+
+
+async def prepare_selection(
+    state: AgentState,
+    context: Execution,
+    intent: Intent,
+    dishes: list[dict],
+    quantity: int,
+    params: dict,
+) -> dict:
+    """Prepare a quote from verified MCP results and leave placement to the approval node."""
+    candidates = [dish for dish in dishes if dish["availability"]["is_orderable"]]
+    light = bool(re.search(r"\b(?:light|lighter)\b", words(context.data.message)))
+    if quantity > 1 or light:
+
+        def standard(dish: dict) -> bool:
+            return not re.search(r"\b(?:large|combo|family|platter)\b", words(dish["name"]))
+
+        # Search returns one sample per venue. Check the actual menu before asking.
+        samples = candidates
+        candidates = [dish for dish in samples if standard(dish)]
+        for sample in samples[:3]:
+            if candidates:
+                break
+            menu = {key: value for key, value in params.items() if key not in {"city", "cuisine"}}
+            menu["restaurant_id"] = sample["restaurant_id"]
+            result = public_data(await context.call("get_menu", menu))
+            candidates = [
+                dish
+                for dish in result["items"]
+                if dish["availability"]["is_orderable"]
+                and standard(dish)
+                and (not intent.query or matching_name(dish, intent.query))
+            ]
+    if light:
+        # Use menu categories as a preference, never as a nutritional guarantee.
+        candidates.sort(key=lambda dish: "salad" not in words(dish["name"]).split())
+    if not candidates:
+        return await ask(context, "Which portion size would you like me to preview?")
+    target = candidates[0]
+    try:
+        updated = public_data(
+            await context.call(
+                "add_to_cart",
+                address(context)
+                | {
+                    "dish_id": target["id"],
+                    "quantity": quantity,
+                    "require_empty": True,
+                    "max_eta_minutes": intent.max_eta_minutes,
+                    "constraints": state["constraints"],
+                },
+            )
+        )
+    except ToolFailure as exc:
+        if exc.code == "cart_changed":
+            return await ask(context, "Your cart already has items. Would you like to review it?")
+        raise
+    await context.emit("cart_updated", cart=updated)
+    return {
+        "selected_dish": target["id"],
+        "selected_line": updated["items"][0]["id"],
+        "cart_version": updated["version"],
+        "next_step": "preview",
+    }
+
+
 async def discovery(state: AgentState, context: Execution, intent: Intent) -> dict:
     available = {
         "discover": "search_restaurants",
@@ -278,6 +356,15 @@ async def discovery(state: AgentState, context: Execution, intent: Intent) -> di
     }
     name = available[intent.action]
     params = filters(state) | address(context)
+    quantity = delegated_quantity(context.data.message, intent)
+    if quantity:
+        params["page_size"] = 20
+    if quantity and intent.constraints.order_budget:
+        unit_limit = intent.constraints.order_budget.maximum_paise // quantity
+        if unit_limit < 0:
+            return {"answer": "No dishes matched your budget."}
+        if unit_limit < params["max_price_paise"]:
+            params.update(max_price_paise=unit_limit, price_comparison="up_to")
     ref = None
     if words(state["message"]) == "same restaurant":
         restaurants = state.get("displayed_restaurants", [])
@@ -313,6 +400,10 @@ async def discovery(state: AgentState, context: Execution, intent: Intent) -> di
                 )
                 matches = result["items"]
                 exact = [row for row in matches if words(row["name"]) == words(query)]
+                if NAMED_VENUE.fullmatch(words(state["message"])) and not exact:
+                    return await ask(
+                        context, "I couldn't find that restaurant. Can you check its name?"
+                    )
                 matches = exact or matches
                 if len(matches) == 1:
                     ref = matches[0]
@@ -378,10 +469,13 @@ async def discovery(state: AgentState, context: Execution, intent: Intent) -> di
                 and REFINE_DISCOVERY.fullmatch(words(state["message"])) is None
             ):
                 params["query"] = safe_text(query[:100])
-        except ToolFailure:
-            pass
+        except ToolFailure as exc:
+            if exc.code == "model_rate_limited":
+                await context.emit("error", code=exc.code, recoverable=True)
     result = public_data(await context.call(name, params))
-    rows = result.get("items", [])[:5]
+    rows = result.get("items", [])[: params["page_size"] if quantity else 5]
+    if name == "search_restaurants" and (quantity or intent.quantity) and intent.query:
+        rows = [row for row in rows if matching_name(row.get("matching_dish") or {}, intent.query)]
     if not rows:
         effective_filters = filters(state)
         active = [
@@ -408,6 +502,8 @@ async def discovery(state: AgentState, context: Execution, intent: Intent) -> di
         }
     if name == "search_restaurants":
         dishes = [row["matching_dish"] for row in rows if row.get("matching_dish")]
+        if quantity:
+            return await prepare_selection(state, context, intent, dishes, quantity, params)
         await context.emit(
             "recommendations",
             restaurants=rows,
@@ -448,6 +544,8 @@ async def edit_cart(state: AgentState, context: Execution, intent: Intent) -> di
     selected = None
     if action in {"quantity", "remove", "replace"}:
         if not lines:
+            if not intent.reference:
+                return await ask(context, "Your cart is empty. Which dish did you mean?")
             return {"answer": "Your cart is empty."}
         selected = resolve(intent.reference, lines, selected=state.get("selected_line"))
         if (
@@ -679,6 +777,10 @@ async def execute(state: AgentState, runtime: Runtime[Execution]) -> dict:
             return {"last_order": target["id"], "answer": "Here is the current order status."}
         if consent(state["message"]) == "approve":
             return {"answer": "There is no pending approval. Ask to preview your cart first."}
+        if VAGUE_FOOD.fullmatch(words(state["message"])):
+            return await ask(
+                context, "Are you looking for a meal, a snack, or a particular cuisine?"
+            )
         return {
             "answer": language(
                 state,
@@ -717,6 +819,10 @@ async def preview(state: AgentState, runtime: Runtime[Execution]) -> dict:
                 "constraints": constraints.model_dump(mode="json", exclude_defaults=True),
             },
         )
+        if state["intent"]["action"] == "discover" and quote["cart_version"] != state.get(
+            "cart_version"
+        ):
+            return await ask(context, "Your cart changed. Would you like to review it first?")
         pending = await approvals.store_preview(context, quote)
         await context.emit("order_preview", preview=pending["quote"])
         total = Decimal(quote["pricing"]["total_paise"]).scaleb(-2)

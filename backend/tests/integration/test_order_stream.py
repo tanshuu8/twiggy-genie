@@ -1,10 +1,12 @@
 import asyncio
 import json
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from app.services.order_simulator import advance_due_orders
+from app.models.commerce import Order
+from app.services.order_simulator import advance_order
 from tests.integration.test_commerce import add, identity, place, preview
 from tests.integration.test_commerce import commerce_app as commerce_app
 from tests.integration.test_mcp import mcp_http as mcp_http
@@ -36,7 +38,11 @@ async def test_stream_authentication_isolation_and_replay(
                 assert initial["status"] == "PLACED"
                 clock.advance(1000)
                 async with async_sessionmaker(identity_db)() as db:
-                    assert await advance_due_orders(db, clock.now()) == 4
+                    # The shared test schema may contain other orders due for transitions.
+                    current = await db.get(Order, UUID(order["id"]), with_for_update=True)
+                    assert current is not None
+                    assert advance_order(db, current, clock.now()) == 4
+                    await db.commit()
             else:
                 next_event = snapshot
                 break

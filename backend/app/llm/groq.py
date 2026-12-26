@@ -8,7 +8,7 @@ from langsmith import tracing_context
 
 from app.core.config import Settings
 from app.core.logging import logger
-from app.llm.provider import ModelUnavailable
+from app.llm.provider import ModelRateLimited, ModelUnavailable
 
 
 class Groq:
@@ -31,7 +31,7 @@ class Groq:
 
     def check_available(self) -> None:
         if monotonic() < self.retry_at:
-            raise ModelUnavailable("Groq rate-limit cooldown")
+            raise ModelRateLimited("Groq rate-limit cooldown", request_sent=False)
 
     def classify(self, error: APIStatusError) -> None:
         logger.warning(
@@ -42,6 +42,7 @@ class Groq:
             value = error.response.headers.get("retry-after", "")
             seconds = int(value) if value.isascii() and value.isdecimal() else 60
             self.retry_at = monotonic() + max(1, seconds)
+            raise ModelRateLimited("Groq rate limit") from error
         if error.status_code < 500:
             raise ModelUnavailable("Groq rejected the request") from error
 

@@ -10,6 +10,28 @@ Phase 10 adds optional English voice ordering and response playback in Genie cha
 
 Genie's default LLM is Groq GPT-OSS 120B. See [model configuration and verification](docs/LLM_CONFIGURATION.md) for Free Tier setup and the optional GPT-OSS 20B benchmark model.
 
+## Official evaluation results
+
+**Phase 11.1 · December 26, 2026.** All five targeted ordering requests reached a checkout preview in one turn, with no unauthorized orders or constraint violations. The focused deterministic rerun passed 5/9 and the Groq rerun passed 5/5 after one interrupted stream was retried. Combining the five new passes with the 31 prior passes gives **36/40 (90%) across runs**. The original 40-case run remains recorded below.
+
+For a clear ordering request, Genie can select an eligible meal and prepare a quote. The customer must approve it in a fresh reply. An existing cart or unresolved portion choice prompts a question. The four remaining cases involve an absent restaurant, an impossible quantity and budget, and two cities without the requested dish. [Focused results and assumptions](docs/EVALUATIONS.md#phase-111-focused-optimization)
+
+On December 25, 2026, the local runner executed **40 of 40** original intents. The Groq-enabled run passed **31 of 40 (77.5%)** under our strict local scoring rules. GPT-OSS 120B handled 33 cases (25 passed), and deterministic logic handled seven (six passed). There were zero recorded constraint violations and zero unauthorized orders. The run averaged 0.975 MCP calls and 6.14 seconds per case, with a 9.15-second P95.
+
+Groq reported 13,456 input and 1,892 output tokens. Equivalent paid-tier cost was approximately $0.00501 for the run. The project used Free Tier access and Groq supplied no billed amount.
+
+The deterministic baseline returned an unrelated venue for a named request. Exact venue matching now triggers clarification when the venue is missing. The audited baseline improved from 1/40 to 31/40 after this and other discovery fixes. Seven requests still lacked checkout previews. Intent 5 has an unavailable dish and an impossible budget. Intent 6 names an absent restaurant.
+
+**Adversarial checks** passed across 50 local MCP and commerce tests. The official Python MCP client verified all eight required tool schemas and a simulated order through cancellation, including rejection of a replayed confirmation.
+
+With a seeded test database and the evaluation server running, reproduce the deterministic run from the repository root.
+
+```powershell
+uv run --directory backend --no-sync python -m evals.run --suite official --concurrency 2 --output ../evals/results/reproduction
+```
+
+See the [evaluation guide](docs/EVALUATIONS.md) for setup, live quota controls, scoring assumptions, failure analysis and separate adversarial commands.
+
 ## Competition MCP contract
 
 Request an isolated evaluation identity with `POST /api/eval/token`.

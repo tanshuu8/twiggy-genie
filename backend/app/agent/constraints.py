@@ -1,8 +1,9 @@
 import re
 from decimal import Decimal
+from typing import get_args
 
 from app.agent.schemas import Intent
-from app.core.identity import CITY_ALIASES, Diet
+from app.core.identity import CITY_ALIASES, Cuisine, Diet
 from app.guardrails.context import RequestConstraints, SpendingLimit
 
 APPROVE = re.compile(
@@ -46,6 +47,11 @@ CHEAPER = re.compile(r"(?:(?:show|find)(?: me)? )?something cheaper")
 REMOVE_ONE = re.compile(r"(?:remove|delete) (?:one|1)(?:(?: of| from)? (.+))?")
 REFINE_DISCOVERY = re.compile(
     r"(?:(?:exclude|avoid|without|no)\s+.+|deliver(?:y)?\s+within\s+\d+\s+(?:minutes?|mins?))"
+)
+NAMED_VENUE = re.compile(r"(?:please )?order from ([^,]+)(?:,.*)?")
+VAGUE_FOOD = re.compile(r"something (?:nice|good|tasty|delicious)")
+MEAL_WORD = re.compile(
+    r"\b(?:breakfast|lunch|dinner|snacks?|desserts?|vegetarian|jain|eggetarian|gluten free)\b"
 )
 WRITE_WORDS = {
     "add": r"\b(add|put|order|mangao|daal|dalo)\b",
@@ -112,6 +118,11 @@ def authorized_mutation(action: str, message: str) -> bool:
 
 def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
     clean = words(message)
+    venue = NAMED_VENUE.fullmatch(clean)
+    if venue:
+        return Intent(action="menu", reference=venue[1].strip()[:100])
+    if VAGUE_FOOD.fullmatch(clean):
+        return Intent(action="question")
     if consent(clean) in {"approve", "decline"} or re.fullmatch(
         r"hi|hello|hey|namaste|thanks|thank you", clean
     ):
@@ -192,29 +203,137 @@ def local_intent(message: str, *, pending_edit: bool = False) -> Intent | None:
 
 def local_discovery(message: str) -> Intent | None:
     request = re.match(
-        r"^(?:please )?(?:find|show|search(?: for)?|i need|i want|looking for)\s+",
+        r"^(?:please )?(?:find|show|search(?: for)?|i need|i want|looking for|get me)\s+",
         message,
     )
     bare_dish = re.fullmatch(r"(?:dosa|biryani|pizza|paneer|pani puri)", message)
-    if not request and not bare_dish and not message.startswith(("something ", "food ")):
+    order = re.match(
+        r"^(?:please )?order\s+(?=\d|something\b|.+ for (?:one|two|three|four|five|\d+)$)"
+        r"(?:(\d{1,2})\s+)?",
+        message,
+    )
+    cuisine = next(
+        (
+            item
+            for item in get_args(Cuisine.__value__)
+            if re.match(
+                rf"(?:an? )?{re.escape(item.casefold())}(?: food| cuisine| dish| under|,|$)",
+                message,
+            )
+        ),
+        None,
+    )
+    if re.match(r"(?:an? )?desserts?\b", message):
+        cuisine = "Desserts"
+    short_dish = message.endswith(" please") or bool(
+        re.search(r"\bfor (?:one|two|three|four|five|\d{1,2})$", message)
+    )
+    if not (
+        request
+        or order
+        or bare_dish
+        or cuisine
+        or short_dish
+        or MEAL_WORD.search(message)
+        or message.startswith(("something ", "food "))
+    ):
         return None
-    query = message[request.end() :] if request else message
+    prefix = request or order
+    query = message[prefix.end() :] if prefix else message
     query = re.sub(r"^(?:me\s+)?(?:an?\s+|some\s+)?", "", query)
+    query = query.removesuffix(" please")
     query = re.split(
-        r"\s+(?:under|below|less than|up to|at most|no more than|within|without|"
-        r"excluding|that|in)\b",
+        r",|\s+(?:under|below|less than|up to|at most|no more than|within|without|"
+        r"excluding|that|in|for the|for (?:one|two|three|four|five|\d+)$)\b",
         query,
         maxsplit=1,
     )[0]
-    generic = re.fullmatch(
-        r"(?:and|spicy|mild|veg|vegetarian|jain|eggetarian|food|dishes?|meals?|something)"
-        r"(?:\s+(?:and|spicy|mild|veg|vegetarian|jain|eggetarian|food|dishes?|meals?|something))*",
-        query,
-    )
+    generic_words = {
+        "and",
+        "spicy",
+        "mild",
+        "veg",
+        "vegetarian",
+        "jain",
+        "eggetarian",
+        "food",
+        "dish",
+        "dishes",
+        "meal",
+        "meals",
+        "something",
+        "breakfast",
+        "lunch",
+        "dinner",
+        "snack",
+        "snacks",
+        "light",
+        "lighter",
+        "quick",
+    }
+    generic = set(query.split()) <= generic_words
+    quantity = quantity_value(order[1]) if order and order[1] else None
+    if quantity and query.endswith("s"):
+        query = query[:-1]
     return Intent(
         action="discover",
-        query=query[:100] if query and len(query.split()) <= 4 and not generic else None,
+        cuisine=cuisine,
+        quantity=quantity,
+        query=query[:100]
+        if query and len(query.split()) <= 4 and not generic and not cuisine
+        else None,
     )
+
+
+def delegated_quantity(message: str, intent: Intent) -> int | None:
+    """Only the current human request can delegate a selection for review."""
+    clean = words(message)
+    # Unrecognised exclusions must never turn into an unrestricted cart edit.
+    remaining = ALLERGEN.sub("", clean)
+    if (
+        intent.action != "discover"
+        or "?" in message
+        or re.search(r"\b(?:no|without|exclude|avoid|except|allergic|allergy|free)\b", remaining)
+        or re.search(r"\b(?:under|below|budget|within|less than)\b", clean)
+        and intent.constraints.order_budget is None
+        and intent.constraints.item_budget is None
+        and intent.max_eta_minutes is None
+        or re.search(
+            r"\b(?:if|or|instead|only show|recommend|suggest|options|compare|"
+            r"do not|don't|never|without ordering|before ordering|not yet|"
+            r"intolerant|but|hold|skip)\b",
+            clean,
+        )
+    ):
+        return None
+    # A short menu request with a headcount can be quoted as one unit per diner.
+    # Match the entire dish phrase so browsing and hypothetical questions stay read-only.
+    if intent.query:
+        diners = re.fullmatch(
+            rf"(?:(?:please )?(?:order|get me) )?{re.escape(intent.query)} "
+            r"for (one|two|three|four|five|[1-9]\d?)",
+            clean,
+        )
+        if diners:
+            return quantity_value(diners[1])
+    if intent.quantity and intent.query and re.match(r"^(?:please )?order \d+\s", clean):
+        return intent.quantity
+    if not re.match(r"^(?:please )?(?:order|get me)\s+", clean):
+        return None
+    if intent.query:
+        return None
+    if re.search(r"\b(?:breakfast|lunch|dinner|snack|meal|dessert)\b", clean):
+        return 1
+    if re.match(r"^(?:please )?order something\b", clean) and (
+        intent.min_spice is not None
+        or intent.max_spice is not None
+        or intent.max_eta_minutes is not None
+        or intent.constraints.order_budget
+        or intent.constraints.diet
+        or intent.cuisine
+    ):
+        return 1
+    return None
 
 
 def extract_explicit(message: str, intent: Intent) -> Intent:

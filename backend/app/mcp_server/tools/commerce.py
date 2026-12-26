@@ -59,10 +59,20 @@ def register_commerce(server: FastMCP) -> None:
         quantity: Quantity = 1,
         address_id: AddressId = None,
         constraints: RequestConstraints | None = None,
+        require_empty: bool = False,
+        max_eta_minutes: Annotated[int, Field(ge=0, le=1440)] | None = None,
     ) -> CartView:
         """Add an eligible dish or increase its quantity. Pass any user-requested restrictions."""
         return await edit(
-            ctx, CartOperation(dish_id=dish_id, quantity=quantity), address_id, constraints
+            ctx,
+            CartOperation(
+                dish_id=dish_id,
+                quantity=quantity,
+                require_empty=require_empty,
+                max_eta_minutes=max_eta_minutes,
+            ),
+            address_id,
+            constraints,
         )
 
     @server.tool(annotations=READ)

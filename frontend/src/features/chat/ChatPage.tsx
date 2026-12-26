@@ -31,6 +31,7 @@ const prompts = [
 
 const errors: Record<string, string> = {
   model_unavailable: 'Genie’s language model is unavailable. You can still use direct requests and browse menus.',
+  model_rate_limited: 'Genie’s language model is at its rate limit. You can still use direct requests and browse menus.',
   turn_timeout: 'The turn timed out. Check your cart and orders before starting another request.',
   tool_unavailable: 'A food service did not respond. You can try again.',
   chat_unavailable: 'The conversation service could not complete this turn.',

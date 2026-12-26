@@ -106,3 +106,11 @@ Codex implemented browser voice capture and playback, shared mode-tagged chat re
 ## Groq provider migration
 
 Codex migrated the model adapter to ChatGroq and the official Groq SDK. After the project owner confirmed Free Tier access, the live probes checked model access, text completion and native function calls. Isolated LangGraph verification exercised live discovery, MCP commerce and an explicitly approved simulated order. [Configuration and measured results](docs/LLM_CONFIGURATION.md)
+
+## Phase 11 evaluations
+
+Codex implemented the local evaluation runner, deterministic checks and adversarial tests. It inspected the authorized archive and ran isolated conversations against the real chat and MCP services. The final Groq-enabled run recorded 33 native search calls with GPT-OSS 120B and seven deterministic cases. The suite used no model judge. A separate Free Tier quota probe reported 73 input and 19 output tokens. The [evaluation guide](docs/EVALUATIONS.md) documents the scoring assumptions, results, pricing source and unresolved cases.
+
+## Phase 11.1 focused optimization
+
+Codex reviewed the original wording and catalogue, implemented bounded menu selection and verified approval and cart safeguards. The nine affected deterministic cases produced five previews. The five completed Groq Free Tier cases all passed. One interrupted stream required a fresh evaluation identity. Six turns were reserved. The completed cases reported 2,061 input and 277 output tokens, including 121 reasoning tokens. The equivalent paid estimate of $0.00087680 covers those five cases. Usage for the interrupted turn was unavailable. [Evaluation details](docs/EVALUATIONS.md#phase-111-focused-optimization)

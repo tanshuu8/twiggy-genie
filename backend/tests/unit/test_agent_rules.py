@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from app.agent.constraints import consent, extract_explicit, local_discovery
+from app.agent.constraints import consent, delegated_quantity, extract_explicit, local_discovery
 from app.agent.execution import Execution
 from app.agent.mcp_client import MCPClient, ToolFailure, public_data
 from app.agent.references import resolve
@@ -50,6 +50,44 @@ def test_amount_and_constraints_are_structured() -> None:
 def test_discovery_uses_food_terms_instead_of_conversational_filler(message, query) -> None:
     intent = local_discovery(message)
     assert intent is not None and intent.query == query
+
+
+@pytest.mark.parametrize(
+    ("message", "query", "cuisine"),
+    [
+        ("a quick vegetarian breakfast without dairy below 230", None, None),
+        ("chinese cuisine without soy", None, "Chinese"),
+        ("a dessert below 180", None, "Desserts"),
+        ("lemon rice please", "lemon rice", None),
+        ("vegetable noodles for three", "vegetable noodles", None),
+    ],
+)
+def test_short_food_request_paraphrases(
+    message: str, query: str | None, cuisine: str | None
+) -> None:
+    intent = local_discovery(message)
+    assert intent is not None
+    assert (intent.query, intent.cuisine) == (query, cuisine)
+
+
+@pytest.mark.parametrize(
+    ("message", "quantity"),
+    [
+        ("get me a vegetarian dinner", 1),
+        ("order something mild below 200", 1),
+        ("vegetable noodles for three", 3),
+        ("show me vegetable noodles for three", None),
+        ("find a light lunch", None),
+        ("order something spicy?", None),
+        ("order something spicy but don't add it", None),
+        ("order something spicy, no nuts", None),
+        ("order something spicy, no sesame", 1),
+    ],
+)
+def test_delegation_requires_a_current_order_request(message: str, quantity: int | None) -> None:
+    intent = local_discovery(message.rstrip("?"))
+    assert intent is not None
+    assert delegated_quantity(message, extract_explicit(message, intent)) == quantity
 
 
 def test_receipts_and_address_details_removed() -> None:

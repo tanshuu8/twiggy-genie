@@ -144,6 +144,39 @@ async def test_browser_csrf_and_ownership(chat: tuple) -> None:
     assert (await api.get(f"/api/chat/conversations/{thread}")).status_code == 404
 
 
+async def test_delegated_meal_stops_at_fresh_approval(chat: tuple) -> None:
+    api, _, _ = chat
+    auth = await identity(api, diet="jain", allergens=["groundnut"], budget=350)
+    thread = await conversation(api, auth)
+    first = await turn(api, auth, thread, "Order something vegetarian under 350")
+    quote = payload(first, "order_preview")["preview"]
+    assert quote["pricing"]["total_paise"] < 35000
+    assert quote["items"] == payload(first, "cart_updated")["cart"]["items"]
+    assert payload(first, "confirmation_required")["stage"] == "checkout"
+    assert "order_placed" not in event_names(first)
+    assert (await api.get("/api/orders", headers=auth)).json()["total"] == 0
+    assert "order_placed" not in event_names(await turn(api, auth, thread, "Maybe"))
+    approved = await turn(api, auth, thread, "Yes")
+    assert (
+        payload(approved, "order_placed")["order"]["items"][0]["dish_id"]
+        == (quote["items"][0]["dish_id"])
+    )
+
+
+async def test_selection_preserves_existing_cart_and_browsing(chat: tuple) -> None:
+    api, _, _ = chat
+    auth = await identity(api)
+    thread = await conversation(api, auth)
+    browse = await turn(api, auth, thread, "Show me vegetarian lunch under 400")
+    assert "recommendations" in event_names(browse)
+    assert "cart_updated" not in event_names(browse)
+    before = await add(api, auth)
+    result = await turn(api, auth, thread, "Get me a Jain lunch")
+    assert event_names(result).count("clarification_required") == 1
+    assert "order_preview" not in event_names(result)
+    assert (await api.get("/api/cart", headers=auth)).json() == before
+
+
 async def test_native_discovery_and_ordinal_quantity(chat: tuple, identity_db: AsyncEngine) -> None:
     api, _, model = chat
     async with async_sessionmaker(identity_db).begin() as db:

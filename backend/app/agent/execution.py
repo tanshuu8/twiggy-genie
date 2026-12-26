@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.agent.mcp_client import READS, MCPClient, ToolFailure, public_data
 from app.agent.schemas import ChatEvent, ChatInput, EventName
 from app.core.config import Settings
-from app.llm.provider import Model, ModelUnavailable
+from app.llm.provider import Model, ModelRateLimited, ModelUnavailable
 from app.llm.usage_tracker import Usage
 from app.models.chat import ChatTurn
 
@@ -59,6 +59,9 @@ class Execution:
                     call["name"] for call in response.tool_calls if call["name"] in allowed
                 )
                 return response
+            except ModelRateLimited as exc:
+                self.usage.requests -= int(not exc.request_sent)
+                raise ToolFailure("model_rate_limited") from exc
             except ModelUnavailable as exc:
                 raise ToolFailure("model_unavailable") from exc
             except Exception as exc:
