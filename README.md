@@ -14,6 +14,8 @@ Genie's default LLM is Groq GPT-OSS 120B. See [model configuration and verificat
 
 The [deployment guide](docs/DEPLOYMENT.md) covers the single-origin Render Free image, direct Neon PostgreSQL with pgvector, Upstash Redis and Groq Free Tier. It includes local seeding and public verification commands.
 
+The Singapore Neon database was migrated and seeded with 120 restaurants and 3,000 dishes. TLS checks passed for PostgreSQL, LangGraph checkpoints and Mumbai Upstash Redis. The hosted profile uses PostgreSQL search without Elasticsearch or local embeddings. Public deployment awaits Render configuration and verification. Run the [read-only preflight](docs/DEPLOYMENT.md#production-preflight) before deploying.
+
 ## Official evaluation results
 
 **Phase 11.1 · December 26, 2026.** All five targeted ordering requests reached a checkout preview in one turn, with no unauthorized orders or constraint violations. The focused deterministic rerun passed 5/9 and the Groq rerun passed 5/5 after one interrupted stream was retried. Combining the five new passes with the 31 prior passes gives **36/40 (90%) across runs**. The original 40-case run remains recorded below.
@@ -167,6 +169,7 @@ Use the root `.env` for development. Process environment variables take preceden
 | `ORDER_ACCEPTED_SECONDS`, `ORDER_PREPARING_SECONDS`, `ORDER_OUT_FOR_DELIVERY_SECONDS`, `ORDER_DELIVERED_SECONDS` | Simulation offsets from placement. Defaults are 15, 45, 90, and 150 seconds. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | PostgreSQL location for the native app. Compose also uses the port for its host binding. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | PostgreSQL connection settings. Blank password disables the native PostgreSQL integration. |
+| `NEON_DATABASE_URL` | Direct Neon connection URI for Render. Uses verified TLS and takes precedence over local PostgreSQL fields. Keep the production file separate from `.env`. |
 | `REDIS_URL`, `ELASTICSEARCH_URL` | Optional dependency URLs. Blank leaves the integration unconfigured in native runs. |
 | `VITE_API_URL` | Browser-facing API base URL. |
 

@@ -3,12 +3,11 @@ from typing import Any
 
 from alembic import context
 from sqlalchemy.engine import Connection
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool
 
 import app.models  # noqa: F401 — register tables in Alembic metadata
 from app.core.config import Settings
 from app.database.base import Base
+from app.database.session import create_engine
 
 
 def run_migrations(connection: Connection) -> None:
@@ -48,7 +47,7 @@ async def run_online() -> None:
     url = settings.database_url
     if url is None:
         raise SystemExit("Configure PostgreSQL before running online migrations.")
-    engine = create_async_engine(url, poolclass=NullPool, hide_parameters=True)
+    engine = create_engine(url, settings.probe_timeout_seconds, migrations=True)
     try:
         async with engine.connect() as connection:
             await connection.run_sync(run_migrations)

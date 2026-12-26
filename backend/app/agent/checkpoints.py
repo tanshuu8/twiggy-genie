@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import certifi
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from psycopg import AsyncConnection, sql
@@ -14,7 +15,7 @@ async def checkpoints(db: AsyncSession) -> AsyncIterator[AsyncPostgresSaver]:
     url = db.get_bind().url
     schema = await db.scalar(text("SELECT current_schema()"))
     tls = (
-        {"sslmode": "verify-full", "sslrootcert": "system"}
+        {"sslmode": "verify-full", "sslrootcert": certifi.where()}
         if url.query.get("ssl") == "verify-full"
         else {}
     )
@@ -24,7 +25,7 @@ async def checkpoints(db: AsyncSession) -> AsyncIterator[AsyncPostgresSaver]:
         password=url.password,
         host=url.host,
         port=url.port,
-        connect_timeout=5,
+        connect_timeout=15 if tls else 5,
         autocommit=True,
         prepare_threshold=None,
         row_factory=dict_row,

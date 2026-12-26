@@ -46,7 +46,8 @@ def render_settings() -> Settings:
     )
     if not settings.neon_database_url or not settings.groq_api_key:
         raise ValueError("Configure NEON_DATABASE_URL and GROQ_API_KEY.")
-    if not settings.redis_url or not settings.redis_url.get_secret_value().startswith("rediss://"):
+    redis = urlsplit(settings.redis_url.get_secret_value()) if settings.redis_url else None
+    if not redis or redis.scheme != "rediss" or redis.query or redis.fragment:
         raise ValueError("Configure the Upstash TLS Redis URL.")
     return settings
 

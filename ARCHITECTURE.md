@@ -62,7 +62,7 @@ External clients call the official FastMCP Streamable HTTP endpoint at `/mcp` wi
 
 Cart edits and checkout serialize on the owner and cart rows. Profile and address writes share the owner lock. Checkout additionally takes PostgreSQL share locks on the current restaurant and dishes, then reuses the catalogue eligibility and availability rules. Preview binds a canonical quote digest to the owner, cart version, items, prices, owned address and profile restrictions. Checkout re-derives the quote and compares it under lock. Order snapshots and the initial event, single-use confirmation consumption, and the versioned cart reset commit together. A unique confirmation FK and unique cart/version pair constrain duplicate creation.
 
-Orders store simulation offsets and their next due time. Workers lock due orders with `FOR UPDATE SKIP LOCKED` and advance through any missed transitions from PostgreSQL. Cancellation uses the same order lock and accounts for due states before checking eligibility. Events are append-only and indexed by order and event ID for future SSE. Simulated transition clocks are separate from estimated delivery time. [PostgreSQL queue locking](https://www.postgresql.org/docs/16/sql-select.html)
+Orders store simulation offsets and their next due time. Workers lock due orders with `FOR UPDATE SKIP LOCKED` and advance through any missed transitions from PostgreSQL. Cancellation uses the same order lock and accounts for due states before checking eligibility. Events are append-only and indexed by order and event ID for SSE replay. Simulated transition clocks are separate from estimated delivery time. [PostgreSQL queue locking](https://www.postgresql.org/docs/16/sql-select.html)
 
 Text and speech share a user-scoped conversation ID and PostgreSQL checkpoints. LangGraph uses native tool declarations through a provider-independent interface. The default adapter uses Groq GPT-OSS 120B and keeps the model outside the checkout authorization path. The authenticated MCP client remains the only path from the agent to commerce services.
 
@@ -76,6 +76,12 @@ Voice input stays in the browser until the user sends the reviewed transcript. T
 
 Phase 8 adds an authenticated chat API, a LangGraph workflow, and PostgreSQL checkpoints. The graph reaches commerce through the existing Streamable HTTP MCP server using a scoped per-turn credential. Checkout uses server-side preview receipts and explicit approval across new user turns. See [agent architecture](docs/AGENT_ARCHITECTURE.md) and [chat streaming](docs/CHAT_STREAMING.md).
 
+## Render Free deployment
+
+One Uvicorn worker serves the compiled React application, API, chat and tracking SSE, and authenticated `/mcp` from a single HTTPS origin. The agent connects to the same MCP server through loopback on Render's assigned port. The production factory derives browser and MCP allowlists from `RENDER_EXTERNAL_URL` and requires secure cookies. The local Vite and Compose workflows remain separate.
+
+The direct Neon connection uses certificate and hostname verification through asyncpg for application queries and psycopg for LangGraph checkpoints. The order simulator scans pending transitions at startup, sleeps until the next due time and wakes on a committed checkout. The liveness probe performs no database queries. Upstash Redis uses TLS. PostgreSQL handles retrieval in the free profile, which omits the Elasticsearch node and embedding runtime. The pgvector extension remains installed. [Deployment guide](docs/DEPLOYMENT.md)
+
 ## Trade-offs
 
-A single Python application keeps deployment and transaction boundaries straightforward for one developer. PostgreSQL remains the source of truth. Redis and Elasticsearch add specialized capabilities and independent availability concerns. The health API reports those concerns explicitly. The starter browser application focuses on verifying the connection to FastAPI while the ordering workflows are developed.
+A single Python application keeps deployment and transaction boundaries straightforward. PostgreSQL remains the source of truth. Redis and Elasticsearch add specialized capabilities and independent availability concerns. The health API reports those concerns explicitly. The browser supports account management, discovery, text and voice ordering, checkout and order tracking.

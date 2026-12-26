@@ -77,11 +77,18 @@ async def readiness_clients(
         redis = None
         elasticsearch = None
         if settings.redis_url is not None:
+            url = settings.redis_url.get_secret_value()
+            tls = (
+                {"ssl_cert_reqs": "required", "ssl_check_hostname": True}
+                if url.startswith("rediss://")
+                else {}
+            )
             redis = Redis.from_url(
-                settings.redis_url.get_secret_value(),
+                url,
                 socket_connect_timeout=settings.probe_timeout_seconds,
                 socket_timeout=settings.probe_timeout_seconds,
                 max_connections=8,
+                **tls,
             )
             stack.push_async_callback(redis.aclose)
         if settings.elasticsearch_url is not None:

@@ -118,3 +118,5 @@ Codex reviewed the original wording and catalogue, implemented bounded menu sele
 ## Phase 12 hosting preparation
 
 Codex prepared the single-origin Render Docker build, Neon migration helper and hosted verification script. The local rehearsal used isolated PostgreSQL and Redis, synthetic accounts and simulated orders. Two Groq Free Tier requests checked quota headers and live native search. The quota probe used 73 input and 19 output tokens. Discovery used 406 input and 131 output tokens. [Deployment and verification](docs/DEPLOYMENT.md)
+
+Codex subsequently verified TLS with the private production configuration, applied migrations to the new Singapore Neon database and seeded the authorized archive. The read-only service checks confirmed PostgreSQL fallback and Upstash connectivity. The Linux image passed after a temporary DNS failure. This follow-up used no further model requests.

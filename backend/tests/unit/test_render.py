@@ -7,6 +7,17 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.render import render_settings, serve_frontend
+from scripts.verify_production import redis_uri
+
+
+def test_upstash_uri_accepts_nested_assignment_and_rejects_insecure_tls() -> None:
+    uri = "rediss://default:synthetic@example.upstash.io:6379"
+    assert redis_uri(f'REDIS_URL="{uri}"') == uri
+    assert redis_uri(uri) == uri
+    with pytest.raises(ValueError):
+        redis_uri(uri.replace("rediss://", "redis://"))
+    with pytest.raises(ValueError):
+        redis_uri(uri + "?ssl_cert_reqs=none")
 
 
 def test_direct_neon_and_render_origin(monkeypatch: pytest.MonkeyPatch) -> None:
